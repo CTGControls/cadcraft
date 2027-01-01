@@ -1710,6 +1710,15 @@ fn several_attribute_rows(
     }
 }
 
+/// The text shown for the selection's lineweight `lw`, in the listing units (LWUNITS). The objects are
+/// compared by the millimetre name, which tells every width apart; inches are only for display.
+fn selected_lineweight_shown(d: &cadcraft_doc::Drawing, sel: &[cadcraft_engine::doc::Handle], lw: &str, lw_mm: bool) -> String {
+    match sel.first().and_then(|h| d.entity(*h)) {
+        Some(e) if lw != VARIES => crate::lwsettings::name(e.common.lineweight, lw_mm),
+        _ => lw.to_string(),
+    }
+}
+
 /// The rows under the palette's header, for the objects `sel`.
 fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engine::doc::Handle]) {
     let t = Tokens::get();
@@ -1885,11 +1894,7 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
     let linetype = same("linetype", &|e| e.common.linetype.clone());
     let lts = same("ltscale", &|e| format!("{:.4}", e.common.ltscale));
     let lw = same("lineweight", &|e| e.common.lineweight.name());
-    // Compared by the millimetre name, which tells every width apart; inches are only for display.
-    let lw_shown = match sel.first().and_then(|h| d.entity(*h)) {
-        Some(e) if lw != VARIES => crate::lwsettings::name(e.common.lineweight, lw_mm),
-        _ => lw.clone(),
-    };
+    let lw_shown = selected_lineweight_shown(d, sel, &lw, lw_mm);
     let tr = same("transparency", &|e| e.common.transparency.name());
     let ids = &*memo.ids();
     let mut set: Option<Value> = None;
