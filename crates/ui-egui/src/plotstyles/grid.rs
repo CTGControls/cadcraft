@@ -275,6 +275,7 @@ struct Fitted {
     types: Vec<String>,
     font: egui::FontId,
     headings: [&'static str; 7],
+    lw_mm: bool,
     widths: [f32; 7],
 }
 fn aci_swatch(index: usize) -> egui::Color32 {
@@ -294,10 +295,12 @@ pub(super) fn show(
     linetypes: &[String],
     d: &Drawing,
     key: (u64, u64),
-    in_folder: bool,
+    (in_folder, lw_mm): (bool, bool),
     fixed_height: Option<f32>,
 ) -> Vec<Value> {
     let ctx = ui.ctx().clone();
+    // LWUNITS: lineweights listed in millimetres or inches; the table keeps millimetres.
+    let lw_name = |w: u16| crate::lwsettings::name(cadcraft_doc::Lineweight::Mm100(w), lw_mm);
     let named = !table.is_color_dependent();
     let sel = format!("{}:{in_folder}:{}", key.0, table.name);
     let mut state =
@@ -393,8 +396,10 @@ pub(super) fn show(
         if named { crate::tl!("Remove") } else { crate::tl!("Used") },
     ];
     let font = crate::theme::body();
-    let fitted = if let Some(f) =
-        state.fit.as_ref().filter(|f| !fit_requested && f.table == *table && f.types == linetypes && f.font == font && f.headings == headings)
+    let fitted = if let Some(f) = state
+        .fit
+        .as_ref()
+        .filter(|f| !fit_requested && f.table == *table && f.types == linetypes && f.font == font && f.headings == headings && f.lw_mm == lw_mm)
     {
         f.widths
     } else {
@@ -407,16 +412,16 @@ pub(super) fn show(
             fitted[1] = fitted[1].max(text_width(ui, &st.color.map(|c| c.hex()).unwrap_or_else(|| crate::tl!("Object").to_owned())) + 42.0);
             fitted[3] = fitted[3].max(text_width(ui, &format!("{} %", st.screening)) + 28.0);
             fitted[4] = fitted[4].max(text_width(ui, st.linetype.as_deref().unwrap_or(crate::tl!("Default"))) + 42.0);
-            let lw = st.lineweight.map(|w| format!("{:.2} mm", f64::from(w) / 100.0)).unwrap_or_else(|| crate::tl!("Default").to_owned());
+            let lw = st.lineweight.map(lw_name).unwrap_or_else(|| crate::tl!("Default").to_owned());
             fitted[5] = fitted[5].max(text_width(ui, &lw) + 42.0);
         }
         for name in linetypes {
             fitted[4] = fitted[4].max(text_width(ui, name) + 42.0);
         }
         for mm in LINEWEIGHTS {
-            fitted[5] = fitted[5].max(text_width(ui, &format!("{mm:.2} mm")) + 42.0);
+            fitted[5] = fitted[5].max(text_width(ui, &lw_name((mm * 100.0).round() as u16)) + 42.0);
         }
-        state.fit = Some(std::sync::Arc::new(Fitted { table: table.clone(), types: linetypes.to_vec(), font, headings, widths: fitted }));
+        state.fit = Some(std::sync::Arc::new(Fitted { table: table.clone(), types: linetypes.to_vec(), font, headings, lw_mm, widths: fitted }));
         fitted
     };
     if fit_requested {
@@ -493,7 +498,7 @@ pub(super) fn show(
             .chain(linetypes.iter().map(|n| Entry::new(Some(n.clone()), n.clone())))
             .collect();
         let lineweight_entries: Vec<Entry<Option<u16>>> = std::iter::once(Entry::new(None, crate::tl!("Default")))
-            .chain(LINEWEIGHTS.iter().map(|mm| Entry::new(Some((mm * 100.0).round() as u16), format!("{mm:.2} mm"))))
+            .chain(LINEWEIGHTS.iter().map(|mm| (mm * 100.0).round() as u16).map(|w| Entry::new(Some(w), lw_name(w))))
             .collect();
         egui::ScrollArea::vertical().id_salt("pstyle_rows_vertical").max_height(height - 30.0).auto_shrink([false, false]).show(ui, |ui| {
             for st in &rows {
@@ -601,8 +606,7 @@ pub(super) fn show(
                             }
                         });
                         cell(ui, widths[5], |ui| {
-                            let shown =
-                                st.lineweight.map(|w| format!("{:.2} mm", f64::from(w) / 100.0)).unwrap_or_else(|| crate::tl!("Default").to_string());
+                            let shown = st.lineweight.map(lw_name).unwrap_or_else(|| crate::tl!("Default").to_string());
                             let pick = crate::framework::select(label(5), Bind::given(st.lineweight), &lineweight_entries)
                                 .id_salt(("pstyle_lw", &st.name))
                                 .unlisted_label(shown)
@@ -704,7 +708,7 @@ fn screening_drafts_stay_with_the_drawing() {
     let mut h =
         egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1200.0, 500.0)).build_ui_state(
             |ui, uid: &mut u64| {
-                let edits = show(ui, &table, &[], &drawing, (*uid, 0), false, None);
+                let edits = show(ui, &table, &[], &drawing, (*uid, 0), (false, true), None);
                 assert!(edits.is_empty(), "a draft should not edit the other drawing");
             },
             1,

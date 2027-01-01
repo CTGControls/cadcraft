@@ -707,7 +707,7 @@ fn content(app: &mut CadApp, ctx: &egui::Context, ui: &mut egui::Ui, grid_height
                 (ui.clip_rect().bottom() - ui.cursor().top() - footer).clamp(120.0, limit)
             });
             let key = (doc.uid, doc.revision);
-            edits = ui.push_id((drawing, in_folder), |ui| grid::show(ui, table, &linetypes, d, key, in_folder, height)).inner;
+            edits = ui.push_id((drawing, in_folder), |ui| grid::show(ui, table, &linetypes, d, key, (in_folder, app.session.settings.lwunits_mm), height)).inner;
         }
         if named {
             crate::dialogs::rule(ui);
