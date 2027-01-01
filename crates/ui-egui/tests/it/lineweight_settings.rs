@@ -148,3 +148,23 @@ fn options_user_preferences_opens_lineweight_settings_over_the_dialog() {
     assert!(h.query_by_label("Units for Listing").is_none());
     assert_eq!(h.state().ui.dialog.as_deref(), Some("options:preferences"));
 }
+
+#[test]
+fn widths_that_share_an_inch_label_still_vary_in_properties() {
+    let mut a = app();
+    let lines: Vec<_> = [0.12, 0.13]
+        .into_iter()
+        .map(|lw| {
+            let r = a.session.execute("line", &json!({"points": [[0, 0], [1, 1]]})).unwrap();
+            let h = cadcraft_doc::Handle::parse_hex(r["handles"][0].as_str().unwrap()).unwrap();
+            a.session.execute("chprop", &json!({"handles": [h.hex()], "lineweight": lw})).unwrap();
+            h
+        })
+        .collect();
+    assert_eq!(lwsettings::name(Lineweight::Mm100(12), false), lwsettings::name(Lineweight::Mm100(13), false));
+    a.run("options", json!({"LWUNITS": 0})).unwrap();
+    a.session.set_selection(lines);
+    let h = harness(a);
+    let lw = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Lineweight");
+    assert_eq!(lw.accesskit_node().value().as_deref(), Some("*VARIES*"));
+}
