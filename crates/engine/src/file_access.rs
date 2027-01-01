@@ -138,7 +138,7 @@ impl AutomationRoots {
             if inside(&resolve(parent, self)?, folder) {
                 // The agent settings hold the person's consent to agents and the agent folders: an
                 // agent must not write them, also when the write root holds the settings folder.
-                if target.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(AGENT_SETTINGS_FILE)) {
+                if target.components().skip(folder.components().count()).any(|c| spells(c.as_os_str(), AGENT_SETTINGS_FILE)) {
                     return Err(format!("automation path rejected: the agent settings file cannot be written: {path}"));
                 }
                 return Ok(());
@@ -155,6 +155,15 @@ impl AutomationRoots {
 /// The agent settings file in the settings folder (`agent_settings::FILE`): agent writes may not
 /// name it ([`AutomationRoots::check`]).
 pub const AGENT_SETTINGS_FILE: &str = "agent-settings.json";
+
+/// Whether the path component `part` is a spelling of the file name `name`: in any case, with or
+/// without an alternate stream after a `:` (`name::$DATA` is the file itself on Windows) and the
+/// trailing dots and spaces Windows drops.
+fn spells(part: &std::ffi::OsStr, name: &str) -> bool {
+    let part = part.to_string_lossy();
+    let base = part.split_once(':').map_or(&*part, |(base, _)| base);
+    base.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(name)
+}
 
 thread_local! {
     /// The roots in force on this thread.
@@ -517,6 +526,21 @@ mod tests {
         }
         assert_eq!(roots.check(s(base.join("out").join(AGENT_SETTINGS_FILE)), Access::Read), Ok(()));
         assert_eq!(roots.check(s(base.join("out/settings.json")), Access::Write), Ok(()));
+    }
+
+    /// An alternate-stream spelling of the settings file is the same file: it is refused too,
+    /// whether or not the file is there yet.
+    #[test]
+    fn an_alternate_stream_spelling_of_the_agent_settings_file_is_never_written() {
+        let (base, roots) = folders("agent-settings-stream");
+        let spelled = base.join("out").join(format!("{AGENT_SETTINGS_FILE}::$DATA"));
+        for there in [false, true] {
+            if there {
+                std::fs::write(base.join("out").join(AGENT_SETTINGS_FILE), "{}").unwrap();
+            }
+            let e = roots.check(s(spelled.clone()), Access::Write).unwrap_err();
+            assert!(e.contains("agent settings"), "file there: {there}: {e}");
+        }
     }
 
     /// `in2` starts like `in` and isn't inside it.
