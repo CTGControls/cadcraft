@@ -144,6 +144,7 @@ configuration works across the suite) keep the agent to the folders you give it:
   plotter settings folder, and `render {path}`. The write root itself is refused: a save's
   temporary file would sit beside it, outside the root. A file named `agent-settings.json` (in any
   case, also spelled as an alternate stream, `name::$DATA`) is refused too: it holds the consent to agents and the agent folders.
+  So is `agent-settings.lock`, which saving those settings needs.
 - Give the same folder twice for both. Both flags are required (without `--connect`); each grants
   its *own* access: a read root allows no writes, while a write root also allows reads inside it
   (files the agent wrote it can read back).

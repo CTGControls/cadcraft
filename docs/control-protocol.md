@@ -171,7 +171,7 @@ The token is in `agent-control.token` beside it, kept across launches. Plain `ca
 finds it there ([mcp.md](mcp.md)). `connectAgents` is off by default and when it is missing (a saved
 `controlPort` is no consent). Only the person sets it, on the Options tab: no method or OPTIONS key
 writes it, the tab refuses to save while an agent's request or input runs or after an agent used it,
-and an agent's file writes may not name `agent-settings.json`, also inside its write folder. Every
+and an agent's file writes may not name `agent-settings.json` or its lock file `agent-settings.lock`, also inside its write folder. Every
 open window reads it again every 2 s, so turning it off in one window stops the others too. This server is the shared one of the Craft apps
 (`craft_automation::server`), so it differs from `--control`:
 

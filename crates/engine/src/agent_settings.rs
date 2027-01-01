@@ -76,7 +76,7 @@ pub fn save_consent(dir: &Path, on: bool) -> io::Result<()> {
 /// The lock file beside [`FILE`] that [`save`] and [`save_consent`] hold from reading the file to
 /// replacing it, so two windows with the same settings folder can't undo each other's save (a
 /// revoked consent coming back with the other window's settings).
-const LOCK: &str = "agent-settings.lock";
+const LOCK: &str = crate::file_access::AGENT_SETTINGS_LOCK;
 
 /// How long a save waits for another process's save to finish. Saves run on the UI thread, so a
 /// process that hangs holding the lock fails the save instead of freezing the window.

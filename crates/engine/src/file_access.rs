@@ -137,8 +137,10 @@ impl AutomationRoots {
             let parent = given.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             if inside(&resolve(parent, self)?, folder) {
                 // The agent settings hold the person's consent to agents and the agent folders: an
-                // agent must not write them, also when the write root holds the settings folder.
-                if target.components().skip(folder.components().count()).any(|c| spells(c.as_os_str(), AGENT_SETTINGS_FILE)) {
+                // agent must not write them, also when the write root holds the settings folder. Nor
+                // their lock file: without it no later save works, revoking consent included.
+                let guarded = [AGENT_SETTINGS_FILE, AGENT_SETTINGS_LOCK];
+                if target.components().skip(folder.components().count()).any(|c| guarded.iter().any(|n| spells(c.as_os_str(), n))) {
                     return Err(format!("automation path rejected: the agent settings file cannot be written: {path}"));
                 }
                 return Ok(());
@@ -155,6 +157,10 @@ impl AutomationRoots {
 /// The agent settings file in the settings folder (`agent_settings::FILE`): agent writes may not
 /// name it ([`AutomationRoots::check`]).
 pub const AGENT_SETTINGS_FILE: &str = "agent-settings.json";
+
+/// The lock file beside [`AGENT_SETTINGS_FILE`] that saving the settings holds: agent writes may
+/// not name it either.
+pub(crate) const AGENT_SETTINGS_LOCK: &str = "agent-settings.lock";
 
 /// Whether the path component `part` is a spelling of the file name `name`: in any case, with or
 /// without an alternate stream after a `:` (`name::$DATA` is the file itself on Windows) and the
@@ -541,6 +547,24 @@ mod tests {
             let e = roots.check(s(spelled.clone()), Access::Write).unwrap_err();
             assert!(e.contains("agent settings"), "file there: {there}: {e}");
         }
+    }
+
+    /// The lock file that saving the agent settings holds is guarded like the settings file,
+    /// whether or not it is there yet.
+    #[test]
+    fn the_agent_settings_lock_file_is_never_written() {
+        let (base, roots) = folders("agent-settings-lock");
+        let lock = base.join("out").join(AGENT_SETTINGS_LOCK);
+        for there in [false, true] {
+            if there {
+                std::fs::write(&lock, "").unwrap();
+            }
+            for name in [AGENT_SETTINGS_LOCK.to_string(), AGENT_SETTINGS_LOCK.to_uppercase(), format!("{AGENT_SETTINGS_LOCK}::$DATA")] {
+                let e = roots.check(s(base.join("out").join(&name)), Access::Write).unwrap_err();
+                assert!(e.contains("agent settings"), "{name}, file there: {there}: {e}");
+            }
+        }
+        assert_eq!(roots.check(s(lock), Access::Read), Ok(()));
     }
 
     /// `in2` starts like `in` and isn't inside it.
