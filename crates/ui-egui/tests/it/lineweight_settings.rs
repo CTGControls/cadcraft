@@ -1,7 +1,8 @@
 //! Lineweight Settings: LWEIGHT typed or chosen from Format ▸ Lineweight... opens it (a JSON call
 //! never does), and so does Options ▸ User Preferences ▸ Lineweight Settings...; it sets the
-//! current lineweight, LWUNITS, LWDISPLAY and LWDEFAULT, and LWUNITS lists lineweights in inches
-//! across the interface.
+//! current lineweight, LWUNITS, LWDISPLAY and LWDEFAULT. LWUNITS lists lineweights in inches in that
+//! window, the Properties palette's Lineweight row, the Layer Properties Manager and the Plot Style
+//! Manager; dimension lineweight lists stay in mm.
 
 use cadcraft_doc::Lineweight;
 use cadcraft_engine::Session;

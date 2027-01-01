@@ -214,7 +214,7 @@ dimensions are edited).
 
 | Date | Change | Summary |
 |---|---|---|
-| 2027-01-01 | minor | Lineweight Settings (LWEIGHT, Format ▸ Lineweight..., Options ▸ User Preferences): the current lineweight, LWUNITS (lineweights listed in millimetres or inches across the interface), the drawing's LWDISPLAY and LWDEFAULT |
+| 2027-01-01 | minor | Lineweight Settings (LWEIGHT, Format ▸ Lineweight..., Options ▸ User Preferences): the current lineweight, LWUNITS (millimetres or inches in this window, the Properties palette's Lineweight row, the Layer Properties Manager and the Plot Style Manager; dimension lineweight lists stay in mm), the drawing's LWDISPLAY and LWDEFAULT |
 | 2026-12-27 | minor | Resting the cursor on a grip of a selected object shows the lengths a stretch of it would change, read only |
 | 2026-12-24 | minor | Adjust Image window over the running IMAGEADJUST, with a live preview in the drawing (#3364) |
 | 2026-12-16 | minor | Plain-text paste is routed to the command line rather than stale copied objects; native macOS paste accelerators are left to winit's clipboard events (explicit drawing menu actions stay unchanged, but those native items no longer display key equivalents); copying objects that cannot be saved as DXF (over 50,000 objects, or a failed DXF write) now puts a local-copy marker on the system clipboard instead of leaving the earlier text there, and another CADCraft window refuses to paste that marker; Unicode, whitespace, hidden overlay, focused fields, oversized payloads and DXF drawing paste covered by regression tests |
