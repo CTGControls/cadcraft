@@ -7,7 +7,7 @@ use cadcraft_doc::Lineweight;
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::{CadApp, Services, lwsettings, menus};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 fn app() -> CadApp {
@@ -59,7 +59,7 @@ const SHOTS: &str = "CADCRAFT_OPTIONS_SHOTS";
 fn harness(app: CadApp) -> Harness<'static, CadApp> {
     let builder = Harness::builder().with_size(egui::vec2(1400.0, 900.0));
     let builder = if std::env::var_os(SHOTS).is_some() { builder.wgpu() } else { builder };
-    let mut h = builder.build_ui_state(
+    let mut h = builder.with_context_setup(cadcraft_ui_egui::framework::install_headless).build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(ui.ctx());
             app.ui(ui);
@@ -94,7 +94,7 @@ fn the_window_sets_the_current_lineweight_units_and_display() {
 
     h.get_by_label("Display Lineweight").click();
     h.run_steps(3);
-    assert!(h.state().session.settings.lwdisplay);
+    assert!(h.state().session.lwdisplay());
 
     h.get_by_label("Inches (in)").click();
     h.run_steps(3);
@@ -121,7 +121,8 @@ fn the_window_sets_the_current_lineweight_units_and_display() {
     // The Properties palette lists the current lineweight in inches too.
     h.state_mut().run("lweight", json!({"lineweight": 0.25})).unwrap();
     h.run_steps(3);
-    h.get_by_label("0.010\"");
+    let lw = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Lineweight");
+    assert_eq!(lw.accesskit_node().value().as_deref(), Some("0.010\""));
 }
 
 #[test]

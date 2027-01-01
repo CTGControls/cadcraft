@@ -1,11 +1,11 @@
 //! Lineweight Settings (LWEIGHT typed or chosen from Format ▸ Lineweight..., and Options ▸ User
 //! Preferences ▸ Lineweight Settings...): the current lineweight of new objects (CELWEIGHT), the
 //! units lineweights are listed in (LWUNITS), whether lineweights show in the drawing area
-//! (LWDISPLAY) and the width the Default lineweight stands for (LWDEFAULT, saved in the drawing).
+//! (LWDISPLAY, saved in the drawing) and the width the Default lineweight stands for (LWDEFAULT, saved in the drawing).
 //!
 //! A JSON call never opens the window: `lweight {"lineweight": 0.5}` sets the current lineweight,
-//! and LWUNITS, LWDISPLAY and LWDEFAULT are set through SETVAR or OPTIONS. The window changes them
-//! the same way (`app.run`), so every change is scriptable and the drawing's are undoable.
+//! LWUNITS and LWDEFAULT are set through SETVAR or OPTIONS, and LWDISPLAY through the LWDISPLAY
+//! command or SETVAR. The window changes them through commands too (`app.run`), so every change is scriptable and the drawing's are undoable.
 
 use cadcraft_doc::Lineweight;
 use egui::{RichText, vec2};
@@ -117,16 +117,17 @@ fn settings(app: &CadApp, ui: &mut egui::Ui, action: &mut Option<(&'static str, 
         }
     }
     ui.add_space(8.0);
-    let mut display = st.lwdisplay;
-    if ui.checkbox(&mut display, crate::tl!("Display Lineweight")).changed() {
-        *action = Some(("options", json!({ "LWDISPLAY": i32::from(display) })));
+    let mut display = app.session.lwdisplay();
+    let open = app.session.doc().is_ok();
+    if ui.add_enabled(open, egui::Checkbox::new(&mut display, crate::tl!("Display Lineweight"))).changed() {
+        *action = Some(("lwdisplay", json!({ "on": display })));
     }
     ui.add_space(8.0);
     let caption = ui.label(crate::tl!("Default lineweight:"));
     let default = app.session.doc().ok().map(|d| d.header.i64("LWDEFAULT", 25).clamp(0, 211) as u16);
     ui.add_enabled_ui(default.is_some(), |ui| {
         let shown = default.map_or_else(String::new, |v| name(Lineweight::Mm100(v), st.lwunits_mm));
-        let combo = craft_ui::ComboBox::from_id_salt("cc_lwdefault").selected_text(shown).width(120.0).show_ui(ui, |ui| {
+        let combo = egui::ComboBox::from_id_salt("cc_lwdefault").selected_text(shown).width(120.0).show_ui(ui, |ui| {
             for v in Lineweight::STANDARD {
                 if ui.selectable_label(default == Some(v), name(Lineweight::Mm100(v), st.lwunits_mm)).clicked() && default != Some(v) {
                     *action = Some(("setvar", json!({ "name": "LWDEFAULT", "value": v })));
