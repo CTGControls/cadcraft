@@ -99,6 +99,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.panel.linetypes", "Linetype Manager", &["Window", "Linetype Manager"], None),
     ("ui.toggle.quickcalc", "QuickCalc", &["Window", "QuickCalc"], Some("Cmd+8")),
     ("ui.panel.quickcalc", "QuickCalc", &[], None),
+    // The web canvas always keeps the system cursor, so there is nothing to show there.
+    #[cfg(not(target_arch = "wasm32"))]
     ("ui.toggle.systemcursor", "Show System Cursor", &["View", "Accessibility", "Show System Cursor"], None),
     ("ui.toggle.layoutmode", "Layout Mode", &["View", "Layout Mode"], None),
     ("ui.animations.system", "Use System Setting", &["View", "Accessibility", "Animation Effects", "Use System Setting"], None),
@@ -348,6 +350,7 @@ fn run_ui_toggle_command(app: &mut CadApp, id: &str, params: &Value) -> Option<R
             toggle(&mut app.canvas.layout.on, params);
             Ok(Value::Null)
         }
+        #[cfg(not(target_arch = "wasm32"))]
         "ui.toggle.systemcursor" => {
             toggle(&mut app.ui.system_cursor, params);
             Ok(Value::Null)

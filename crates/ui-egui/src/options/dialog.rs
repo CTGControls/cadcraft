@@ -394,17 +394,20 @@ fn display(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) {
         changes.insert("dockCommandLine".into(), json!(dock));
     }
     hint(ui, crate::tl!("Turned off, it floats over the drawing. Drag its top edge to show more or fewer lines."));
-    ui.add_space(6.0);
-    let mut system_cursor = app.ui.system_cursor;
-    if Checkbox::new(Bind::bound(&mut system_cursor))
-        .label(crate::tl!("Keep the system cursor visible over the drawing area"))
-        .show(ui)
-        .response
-        .changed()
-    {
-        changes.insert("systemCursor".into(), json!(system_cursor));
+    // The web canvas always keeps the system cursor: offered only where it has an effect.
+    if !cfg!(target_arch = "wasm32") {
+        ui.add_space(6.0);
+        let mut system_cursor = app.ui.system_cursor;
+        if Checkbox::new(Bind::bound(&mut system_cursor))
+            .label(crate::tl!("Keep the system cursor visible over the drawing area"))
+            .show(ui)
+            .response
+            .changed()
+        {
+            changes.insert("systemCursor".into(), json!(system_cursor));
+        }
+        hint(ui, crate::tl!("Screen magnifiers, screen readers and recorders follow the system cursor."));
     }
-    hint(ui, crate::tl!("Screen magnifiers, screen readers and recorders follow the system cursor."));
     // Only where the framework's title bar carries the window buttons (GNOME on Wayland); elsewhere
     // the desktop draws the frame. `CADCRAFT_TITLEBAR` overrides the setting, so it isn't offered then.
     if app.system_title_bar_applies() {
