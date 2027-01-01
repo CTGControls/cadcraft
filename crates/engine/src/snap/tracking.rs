@@ -545,8 +545,10 @@ impl Tracker {
         }
         // 1. Two paths crossing.
         let mut best: Option<(f64, Track)> = None;
+        // A crossing ortho would not keep must not outrank one it would.
+        let ortho = cfg.ortho.zip(base).filter(|(dir, _)| *dir != Vec2::ZERO);
         let offer = |dd: f64, t: Track, best: &mut Option<(f64, Track)>| {
-            if t.point.is_finite() && best.as_ref().is_none_or(|(bd, _)| dd < *bd) {
+            if t.point.is_finite() && !ortho.is_some_and(|(dir, b)| leaves_ortho(&t, b, dir)) && best.as_ref().is_none_or(|(bd, _)| dd < *bd) {
                 *best = Some((dd, t));
             }
         };
@@ -794,6 +796,14 @@ pub fn polar_snap(t: &Track, step: f64) -> Option<Track> {
     (k.is_finite() && point.is_finite()).then(|| Track { point, ..t.clone() })
 }
 
+/// Whether `t` would take the cursor off ortho's direction `dir` from `base`: a crossing with a
+/// path that only snaps where it crosses something (apparent intersection) is kept.
+fn leaves_ortho(t: &Track, base: Vec2, dir: Vec2) -> bool {
+    // Only rounding: at map coordinates a path a millimetre beside the direction is another one.
+    let rounding = 16.0 * f64::EPSILON * (1.0 + t.point.len() + base.len());
+    (t.object.is_none() || t.paths.iter().all(Path::slides)) && dir.cross(t.point - base).abs() > rounding
+}
+
 /// Where one of `paths` crosses `along`, nearest to the cursor `p` and within the aperture; not at
 /// the point either of them comes from.
 fn crossing_of(paths: &[Path], along: Path, p: Vec2, q: &CursorQuery) -> Option<Track> {
@@ -932,11 +942,7 @@ impl crate::Session {
             && !q.corner
             && let dir = (super::iso::constrain(&s, base, p) - base).normalized()
             && dir != Vec2::ZERO
-            && track.as_ref().is_none_or(|t| {
-                // Only rounding: at map coordinates a path a millimetre beside the direction is another one.
-                let rounding = 16.0 * f64::EPSILON * (1.0 + t.point.len() + base.len());
-                (t.object.is_none() || t.paths.iter().all(Path::slides)) && dir.cross(t.point - base).abs() > rounding
-            })
+            && track.as_ref().is_none_or(|t| leaves_ortho(t, base, dir))
         {
             let along = Path { shape: PathShape::Ray { origin: base, dir }, kind: PathKind::Alignment, from: base, name: "Ortho" };
             track = crossing_of(&self.tracking.paths(&cfg, q.base), along, p, q);

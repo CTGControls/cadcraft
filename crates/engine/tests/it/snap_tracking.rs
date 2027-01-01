@@ -523,3 +523,21 @@ fn ortho_does_not_stop_at_the_base_point() {
     let r = at(&mut s, v(9.7, 5.05), Some(base));
     assert!(r.point.near(v(9.7, 5.0), 1e-9) && r.track.is_none(), "{r:?}");
 }
+
+/// A crossing ortho would not keep does not outrank where the ortho direction crosses an object.
+#[test]
+fn a_crossing_beside_the_ortho_direction_does_not_hide_the_one_on_it() {
+    let mut s = session(mode::INT);
+    s.execute("ortho", &json!({ "on": true })).unwrap();
+    line(&mut s, (0.0, 8.0), (10.0, 12.0));
+    let (base, cursor) = (Some(v(5.0, 0.0)), v(5.45, 9.98));
+    // The horizontal path crosses the edge nearer the cursor than the ortho direction does, and
+    // crosses the ortho direction out of reach.
+    s.tracking.toggle(Acquired::Point { at: v(20.0, 10.25), name: "Endpoint", ext: None });
+    let r = at(&mut s, cursor, base);
+    assert!(r.point.near(v(5.0, 10.0), 1e-9) && r.track.is_some_and(|t| t.object == Some("Intersection")), "{:?}", r.point);
+    // The same with two paths crossing beside the direction.
+    s.tracking.toggle(Acquired::Point { at: v(5.5, 20.0), name: "Endpoint", ext: None });
+    let r = at(&mut s, cursor, base);
+    assert!(r.point.near(v(5.0, 10.0), 1e-9) && r.track.is_some_and(|t| t.object == Some("Intersection")), "{:?}", r.point);
+}
