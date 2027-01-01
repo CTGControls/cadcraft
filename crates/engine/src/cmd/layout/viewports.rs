@@ -1,22 +1,26 @@
 //! Clipped viewports and MVIEW's options: polygonal and object viewports (MVIEW Polygonal /
-//! Object), VPCLIP, ON/OFF, Lock and Restore, and the typed MVIEW prompts.
+//! Object), VPCLIP, ON/OFF, Lock and Restore (a model space viewport configuration as layout
+//! viewports), and the typed MVIEW prompts. New is in [`super::new_viewport`].
 //!
 //! A clipped viewport keeps its rectangle as the boundary's extents and points at a paper-space
 //! entity (a closed polyline, circle, ellipse or spline) whose outline clips what it shows
 //! ([`Viewport::clip`], DXF group 340).
 
-use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Viewport};
+use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Viewport, VportConfig, VportTile};
 use cadcraft_geom::{Bounds2, PolyVertex, Vec2};
 use serde_json::{Value, json};
 
 use super::super::curves::{self, handle_value};
 use super::super::helpers::{lwpoly, rect_vertices};
-use super::super::{bad, bool_or, points_param, str_param, targets};
-use super::{fit_view, layout_viewports, mview, split, target_layout};
+use super::super::{bad, bool_or, point_param, points_param, str_param, targets};
+use super::new_viewport::NewViewport;
+use super::{fit_view, mview, printable, split, target_layout};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Most vertices a typed or JSON polygonal boundary may have.
 const MAX_VERTICES: usize = 10_000;
+/// Most viewports MVIEW Restore creates (a configuration read from a file may hold more tiles).
+const MAX_RESTORED: usize = 64;
 
 /// The polygon outline's extents of a closed paper-space entity usable as a clip boundary.
 fn boundary_bounds(k: &EntityKind) -> Option<Bounds2> {
@@ -149,7 +153,7 @@ fn mview_object(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Viewports among `hs` in `space`; a clip boundary stands for its viewport.
-fn viewports_in(d: &Drawing, space: &Space, hs: &[Handle]) -> Vec<Handle> {
+pub(super) fn viewports_in(d: &Drawing, space: &Space, hs: &[Handle]) -> Vec<Handle> {
     let mut out = Vec::new();
     for h in hs {
         let vp = match d.space(space).and_then(|st| st.get(*h)).map(|e| &e.kind) {
@@ -210,6 +214,66 @@ fn mview_lock(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "viewports": hs.iter().map(|h| h.hex()).collect::<Vec<_>>(), "locked": locked }))
 }
 
+/// Where tile `t` of a viewport configuration lands when the whole configuration fills `r`; `None`
+/// for a tile with no usable area (configurations come from files).
+fn tile_rect(t: &VportTile, r: Bounds2) -> Option<Bounds2> {
+    let f = |v: f64| v.is_finite().then(|| v.clamp(0.0, 1.0));
+    let (x0, y0, x1, y1) = (f(t.min.x)?, f(t.min.y)?, f(t.max.x)?, f(t.max.y)?);
+    if x1 - x0 < 1e-6 || y1 - y0 < 1e-6 {
+        return None;
+    }
+    let at = |x: f64, y: f64| Vec2::new(r.min.x + x * r.width(), r.min.y + y * r.height());
+    Some(Bounds2::new(at(x0, y0), at(x1, y1)))
+}
+
+/// The view a restored tile shows in a viewport of size `r`: its saved centre, and its height
+/// grown when the viewport is narrower than the tile was, so the whole saved view still shows.
+fn tile_view(t: &VportTile, r: Bounds2) -> Option<(Vec2, f64)> {
+    if !(t.center.is_finite() && t.height.is_finite() && t.height > 0.0) {
+        return None;
+    }
+    let aspect = r.width() / r.height().max(1e-12);
+    let h = if t.aspect.is_finite() && t.aspect > 0.0 && aspect > 0.0 { t.height.max(t.height * t.aspect / aspect) } else { t.height };
+    (h.is_finite() && h > 0.0).then_some((t.center, h))
+}
+
+/// MVIEW Restore: `{name? (default *Active), p1?, p2? (default: the printable area), layout?}`.
+/// One viewport per tile of the model space viewport configuration, arranged as the tiles are
+/// over the window, each showing its tile's view.
+fn mview_restore(s: &mut Session, p: &Value) -> Result<Value> {
+    let space = target_layout(s, "mview", p)?;
+    let Space::Paper(layout) = &space else { return Err(bad("mview", "not a layout")) };
+    let name = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or(VportConfig::ACTIVE).to_string();
+    let tiles = super::super::view::config_tiles(s, &name)
+        .ok_or_else(|| EngineError::Other(format!("Could not find viewport configuration \"{}\".", name.chars().take(64).collect::<String>())))?;
+    let rect = match (point_param(p, "p1"), point_param(p, "p2")) {
+        (Some(a), Some(b)) => Bounds2::new(a, b),
+        _ => printable(s, layout)?,
+    };
+    if rect.is_empty() || !rect.min.is_finite() || !rect.max.is_finite() || rect.width() < 1e-6 || rect.height() < 1e-6 {
+        return Err(bad("mview", "the viewport has no area"));
+    }
+    if rect.width() > 1e7 || rect.height() > 1e7 {
+        return Err(bad("mview", "the viewport is too large"));
+    }
+    let common = s.current_common();
+    let d = s.doc_mut()?;
+    let mut out = Vec::new();
+    for t in tiles.iter().take(MAX_RESTORED) {
+        let Some(r) = tile_rect(t, rect) else { continue };
+        let id = next_viewport_id(d);
+        let mut vp = new_viewport(d, r, id);
+        if let Some((c, h)) = tile_view(t, r) {
+            (vp.view_center, vp.view_height) = (c, h);
+        }
+        out.push(d.add(&space, common.clone(), EntityKind::Viewport(vp))?);
+    }
+    if out.is_empty() {
+        return Err(EngineError::Other(format!("Viewport configuration \"{name}\" has no viewports to restore.")));
+    }
+    Ok(json!({ "configuration": name, "viewports": handles_json(&out) }))
+}
+
 /// MVIEW's options other than corners and Fit; `None` when `option` is not one of them.
 pub(super) fn mview_option(s: &mut Session, p: &Value) -> Option<Result<Value>> {
     let opt = str_param(p, "option")?.trim().to_ascii_lowercase();
@@ -219,9 +283,10 @@ pub(super) fn mview_option(s: &mut Session, p: &Value) -> Option<Result<Value>> 
         "on" => mview_on(s, p, true),
         "off" => mview_on(s, p, false),
         "lock" | "l" => mview_lock(s, p),
-        "restore" | "r" => Err(bad("mview", "named viewport configurations are not available yet")),
+        "restore" | "r" => mview_restore(s, p),
+        "new" | "n" => super::new_viewport::run(s, p),
         "fit" | "f" | "corners" | "" => return None,
-        _ => Err(bad("mview", "option must be fit, polygonal, object, on, off, lock or restore")),
+        _ => Err(bad("mview", "option must be fit, polygonal, object, on, off, lock, new or restore")),
     })
 }
 
@@ -266,7 +331,7 @@ pub(super) fn run_vpclip(s: &mut Session, p: &Value) -> Result<Value> {
     let k = cur.view_height / cur.height.max(1e-12);
     let mut v = cur;
     let c = b.center();
-    let view_center = v.view_center + (c - v.center.xy()) * k;
+    let view_center = v.paper_to_model(c);
     let view_height = b.height() * k;
     if view_center.is_finite() && view_height.is_finite() && view_height > 0.0 {
         v.view_center = view_center;
@@ -285,20 +350,26 @@ pub(super) fn run_vpclip(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The viewport (turned on) under a paper-space point, topmost first, honouring clip boundaries.
 pub(super) fn viewport_at(s: &Session, at: Vec2) -> Option<Handle> {
-    let d = s.doc().ok()?;
-    layout_viewports(s).ok()?.into_iter().rev().find(|(h, v)| contains(d, *h, v, at)).map(|(h, _)| h)
+    let d = s.try_doc()?;
+    super::try_layout_viewports(s)?.into_iter().rev().find(|(h, v)| contains(d, *h, v, at)).map(|(h, _)| h)
 }
 
 /// Like [`viewport_at`], also finding viewports that are turned off (MVIEW ON picks them).
 fn any_viewport_at(s: &Session, at: Vec2) -> Option<Handle> {
-    let d = s.doc().ok()?;
+    let d = s.try_doc()?;
     let st = d.space(&s.layout_space())?;
     st.iter().filter(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.id != 1 && contains(d, e.handle, v, at))).last().map(|e| e.handle)
 }
 
 /// Is the paper point `at` inside the viewport (its clip outline when clipped)?
 pub(super) fn contains(d: &Drawing, h: Handle, v: &Viewport, at: Vec2) -> bool {
-    match cadcraft_render::viewport_clip(d, h, v) {
+    inside(cadcraft_render::viewport_clip(d, h, v).as_ref(), v, at)
+}
+
+/// Is the paper point `at` inside `clip`, the viewport's clip outline, or inside its rectangle
+/// when it has none?
+pub(super) fn inside(clip: Option<&cadcraft_render::clip::PolyClip>, v: &Viewport, at: Vec2) -> bool {
+    match clip {
         Some(c) => c.contains(at),
         None => (at.x - v.center.x).abs() <= v.width / 2.0 && (at.y - v.center.y).abs() <= v.height / 2.0,
     }
@@ -443,7 +514,7 @@ fn handles_json(hs: &[Handle]) -> Value {
 /// Viewports picked at a "Select viewports" prompt.
 fn pick_viewports(s: &mut Session, i: &Input, picked: &mut Vec<Handle>) {
     let found: Vec<Handle> = match i {
-        Input::Pick(hs) => s.doc().map(|d| viewports_in(d, &s.space(), hs)).unwrap_or_default(),
+        Input::Pick(hs) => s.try_doc().map(|d| viewports_in(d, &s.space(), hs)).unwrap_or_default(),
         Input::Point(p) => any_viewport_at(s, *p).into_iter().collect(),
         _ => Vec::new(),
     };
@@ -462,7 +533,7 @@ fn pick_viewports(s: &mut Session, i: &Input, picked: &mut Vec<Handle>) {
 
 #[derive(Clone, Debug, Default)]
 enum Stage {
-    /// "Specify corner of viewport or [ON/OFF/Fit/Lock/Object/Polygonal/Restore/2/3/4]".
+    /// "Specify corner of viewport or [ON/OFF/Fit/Lock/New/Object/Polygonal/Restore/2/3/4]".
     #[default]
     Corner,
     /// 2 or 3 viewports: their arrangement.
@@ -471,6 +542,11 @@ enum Stage {
     Polygon(PolygonInput),
     Object,
     Lock,
+    New(NewViewport),
+    /// Restore: the configuration's name, then where its viewports go.
+    RestoreName,
+    RestoreCorner(String),
+    RestoreOpposite(String, Vec2),
     /// ON/OFF (Some(on)) or Lock (None, with the chosen state) on picked viewports.
     Select {
         on: Option<bool>,
@@ -507,6 +583,18 @@ impl MviewM {
         s.echo(format!("{n} viewport(s) created, zoomed to the model extents."));
         Ok(Step::Done)
     }
+    /// MVIEW Restore with the typed name, over `rect` (None: Fit).
+    fn restore(s: &mut Session, name: &str, rect: Option<Bounds2>) -> Result<Step> {
+        let mut p = json!({ "option": "restore", "name": name });
+        if let Some(r) = rect {
+            p = with(p, "p1", json!([r.min.x, r.min.y]));
+            p = with(p, "p2", json!([r.max.x, r.max.y]));
+        }
+        let r = mview_restore(s, &p)?;
+        let n = r.get("viewports").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+        s.echo(format!("{n} viewport(s) restored from \"{name}\"."));
+        Ok(Step::Done)
+    }
     fn corner_keyword(&mut self, s: &mut Session, k: &str) -> Result<Step> {
         if k == "fit" || k == "f" {
             return self.create(s, None);
@@ -516,15 +604,20 @@ impl MviewM {
         }
         self.stage = match k {
             n @ ("2" | "3" | "4") => {
-                self.count = n.parse().unwrap_or(1);
+                self.count = match n {
+                    "2" => 2,
+                    "3" => 3,
+                    _ => 4,
+                };
                 if self.count == 4 { Stage::Corner } else { Stage::Arrange }
             }
             "on" => Stage::Select { on: Some(true), locked: false, picked: Vec::new() },
             "off" => Stage::Select { on: Some(false), locked: false, picked: Vec::new() },
             "lock" | "l" => Stage::Lock,
+            "new" | "n" => Stage::New(NewViewport::start(s)?),
             "object" | "o" => Stage::Object,
             "polygonal" | "p" => Stage::Polygon(PolygonInput::default()),
-            "restore" | "r" => return Err(EngineError::Other("Named viewport configurations are not available yet.".into())),
+            "restore" | "r" => Stage::RestoreName,
             _ => return Err(EngineError::Other("Requires a point or option keyword.".into())),
         };
         Ok(Step::Continue)
@@ -532,6 +625,14 @@ impl MviewM {
 }
 
 impl Interactive for MviewM {
+    fn holds_point(&self) -> bool {
+        match &self.stage {
+            Stage::Object => false,
+            Stage::Polygon(pi) => !pi.vs.is_empty(),
+            Stage::Select { picked, .. } => !picked.is_empty(),
+            _ => true,
+        }
+    }
     fn name(&self) -> &'static str {
         "MVIEW"
     }
@@ -546,10 +647,10 @@ impl Interactive for MviewM {
         }
         Ok(Step::Continue)
     }
-    fn prompt(&self, _s: &Session) -> Prompt {
+    fn prompt(&self, s: &Session) -> Prompt {
         match &self.stage {
             Stage::Corner if self.choose && self.count == 1 => Prompt::new("Specify corner of viewport", Accept::POINT)
-                .kw(&["ON", "OFF", "Fit", "Lock", "Object", "Polygonal", "Restore", "2", "3", "4"])
+                .kw(&["ON", "OFF", "Fit", "Lock", "New", "Object", "Polygonal", "Restore", "2", "3", "4"])
                 .default("Fit"),
             Stage::Corner => Prompt::new("Specify first corner", Accept::POINT).kw(&["Fit"]).default("Fit"),
             Stage::Arrange if self.count == 2 => {
@@ -558,10 +659,16 @@ impl Interactive for MviewM {
             Stage::Arrange => Prompt::new("Enter viewport arrangement", curves::KW)
                 .kw(&["Horizontal", "Vertical", "Above", "Below", "Left", "Right"])
                 .default("Right"),
-            Stage::Opposite(a) => Prompt::new("Specify opposite corner", Accept::POINT).base(*a),
+            Stage::Opposite(a) => Prompt::new("Specify opposite corner", Accept::POINT).corner(*a),
             Stage::Polygon(pi) => pi.prompt(),
             Stage::Object => Prompt::new("Select object to clip viewport", Accept::POINT),
             Stage::Lock => Prompt::new("Lock the view of viewports?", curves::KW).kw(&["ON", "OFF"]),
+            Stage::New(n) => n.prompt(s),
+            Stage::RestoreName => {
+                Prompt::new("Enter viewport configuration name", Accept::TEXT).quoted_name().kw(&["?"]).default(VportConfig::ACTIVE)
+            }
+            Stage::RestoreCorner(_) => Prompt::new("Specify first corner", Accept::POINT).kw(&["Fit"]).default("Fit"),
+            Stage::RestoreOpposite(_, a) => Prompt::new("Specify opposite corner", Accept::POINT).corner(*a),
             Stage::Select { .. } => Prompt::new("Select viewports", Accept::POINT),
         }
     }
@@ -653,6 +760,58 @@ impl Interactive for MviewM {
                 };
                 Ok(Step::Continue)
             }
+            Stage::New(mut n) => {
+                let step = n.input(s, i);
+                self.stage = Stage::New(n);
+                step
+            }
+            Stage::RestoreName => {
+                let name = match &i {
+                    Input::Enter => VportConfig::ACTIVE.to_string(),
+                    Input::Text(t) | Input::Keyword(t) if !t.trim().is_empty() => t.trim().to_string(),
+                    _ => {
+                        self.stage = Stage::RestoreName;
+                        return Ok(Step::Continue);
+                    }
+                };
+                self.stage = Stage::RestoreName;
+                if name == "?" {
+                    let names = super::super::view::config_names(s);
+                    s.echo(if names.is_empty() { "No saved viewport configurations.".to_string() } else { names.join(", ") });
+                    return Ok(Step::Continue);
+                }
+                if super::super::view::config_tiles(s, &name).is_none() {
+                    return Err(EngineError::Other(format!(
+                        "Could not find viewport configuration \"{}\".",
+                        name.chars().take(64).collect::<String>()
+                    )));
+                }
+                self.stage = Stage::RestoreCorner(name);
+                Ok(Step::Continue)
+            }
+            Stage::RestoreCorner(name) => match i {
+                Input::Enter => Self::restore(s, &name, None),
+                Input::Keyword(k) | Input::Text(k) if matches!(k.trim().to_ascii_lowercase().as_str(), "fit" | "f") => Self::restore(s, &name, None),
+                Input::Point(a) => {
+                    self.stage = Stage::RestoreOpposite(name, a);
+                    Ok(Step::Continue)
+                }
+                Input::Keyword(_) | Input::Text(_) => {
+                    self.stage = Stage::RestoreCorner(name);
+                    Err(EngineError::Other("Requires a point or option keyword.".into()))
+                }
+                _ => {
+                    self.stage = Stage::RestoreCorner(name);
+                    Ok(Step::Continue)
+                }
+            },
+            Stage::RestoreOpposite(name, a) => match i {
+                Input::Point(b) => Self::restore(s, &name, Some(Bounds2::new(a, b))),
+                _ => {
+                    self.stage = Stage::RestoreOpposite(name, a);
+                    Ok(Step::Continue)
+                }
+            },
             Stage::Select { on, locked, mut picked } => match i {
                 Input::Enter => {
                     if picked.is_empty() {
@@ -673,12 +832,28 @@ impl Interactive for MviewM {
             },
         }
     }
-    fn preview(&self, _s: &Session, c: Vec2) -> Vec<EntityKind> {
+    fn cancelled(&mut self, s: &mut Session) {
+        if let Stage::New(n) = &mut self.stage {
+            n.cancelled(s);
+        }
+    }
+    fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         match &self.stage {
+            Stage::New(n) => n.preview(c),
             Stage::Opposite(a) => {
                 split(Bounds2::new(*a, c), self.count, &self.arrangement).into_iter().map(|r| lwpoly(rect_vertices(r.min, r.max), true)).collect()
             }
             Stage::Polygon(pi) => pi.preview(c),
+            Stage::RestoreOpposite(name, a) => {
+                let r = Bounds2::new(*a, c);
+                super::super::view::config_tiles(s, name)
+                    .unwrap_or_default()
+                    .iter()
+                    .take(MAX_RESTORED)
+                    .filter_map(|t| tile_rect(t, r))
+                    .map(|r| lwpoly(rect_vertices(r.min, r.max), true))
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -700,6 +875,12 @@ pub(super) struct VpclipM {
 }
 
 impl Interactive for VpclipM {
+    fn holds_point(&self) -> bool {
+        !matches!(self.stage, ClipStage::Viewport)
+    }
+    fn holds_object(&self) -> bool {
+        !matches!(self.stage, ClipStage::Viewport)
+    }
     fn name(&self) -> &'static str {
         "VPCLIP"
     }
@@ -709,8 +890,8 @@ impl Interactive for VpclipM {
             return Ok(Step::Done);
         }
         // A selected viewport (or the active one) is the one to clip.
-        let pre = s.doc().map(|d| viewports_in(d, &s.layout_space(), &s.selection())).unwrap_or_default();
-        if let Some(h) = pre.first().copied().or_else(|| s.state().ok().and_then(|st| st.active_viewport()).map(|(h, _)| h)) {
+        let pre = s.try_doc().map(|d| viewports_in(d, &s.layout_space(), &s.selection())).unwrap_or_default();
+        if let Some(h) = pre.first().copied().or_else(|| s.try_state().and_then(|st| st.active_viewport()).map(|(h, _)| h)) {
             self.stage = ClipStage::Clip(h);
             s.state_mut()?.mspace = None;
         }
@@ -720,7 +901,7 @@ impl Interactive for VpclipM {
         match &self.stage {
             ClipStage::Viewport => Prompt::new("Select viewport to clip", Accept::POINT),
             ClipStage::Clip(h) => {
-                let clipped = s.doc().ok().and_then(|d| d.entity(*h)).is_some_and(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.clip.is_some()));
+                let clipped = s.try_doc().and_then(|d| d.entity(*h)).is_some_and(|e| matches!(&e.kind, EntityKind::Viewport(v) if v.clip.is_some()));
                 let kws: &[&str] = if clipped { &["Polygonal", "Delete"] } else { &["Polygonal"] };
                 Prompt::new("Select clipping object", Accept::POINT).kw(kws).default("Polygonal")
             }
@@ -732,7 +913,7 @@ impl Interactive for VpclipM {
             ClipStage::Viewport => {
                 let h = match &i {
                     Input::Point(p) => viewport_at(s, *p),
-                    Input::Pick(hs) => s.doc().ok().and_then(|d| viewports_in(d, &s.layout_space(), hs).first().copied()),
+                    Input::Pick(hs) => s.try_doc().and_then(|d| viewports_in(d, &s.layout_space(), hs).first().copied()),
                     _ => None,
                 };
                 match h {
