@@ -33,6 +33,8 @@ enum Ask {
     Rename(String),
     /// Whether to delete the selected profile.
     Delete,
+    /// Whether to put the selected profile, whose settings are only kept, back to the defaults.
+    Reset,
 }
 
 /// The tab's own state (egui temp data).
@@ -171,11 +173,17 @@ fn buttons(app: &CadApp, ui: &mut egui::Ui, sel: &str, st: &mut State, action: &
     if app.services.pick_file.is_some() && button(ui, crate::tl!("Import..."), true).clicked() {
         *action = Some(Action::Import);
     }
-    if button(ui, crate::tl!("Reset to Defaults"), true).clicked() {
-        *action = Some(Action::Run(json!({"action": "reset", "name": sel})));
+    let out = button(ui, crate::tl!("Reset to Defaults"), true);
+    if out.clicked() {
+        if other {
+            ask(st, &out, Ask::Reset);
+        } else {
+            *action = Some(Action::Run(json!({"action": "reset", "name": sel})));
+        }
     }
     if button(ui, crate::tl!("Copy as JSON"), true).clicked() {
-        ui.ctx().copy_text(serde_json::to_string_pretty(&super::report(app)).unwrap_or_default());
+        let settings = if other { super::profiles::settings(app, sel) } else { super::report(app) };
+        ui.ctx().copy_text(serde_json::to_string_pretty(&settings).unwrap_or_default());
     }
 }
 
@@ -188,7 +196,7 @@ fn answered(ctx: &egui::Context, st: &mut State) {
     }
 }
 
-/// The name being typed for a new or renamed profile, or whether to delete one.
+/// The name being typed for a new or renamed profile, or whether to delete or reset one.
 fn question(app: &CadApp, ui: &mut egui::Ui, sel: &str, st: &mut State, action: &mut Option<Action>) {
     let Some(mut ask) = st.ask.take() else { return };
     let take_focus = live_pass(ui) && std::mem::take(&mut st.focus_ask);
@@ -199,7 +207,7 @@ fn question(app: &CadApp, ui: &mut egui::Ui, sel: &str, st: &mut State, action: 
         let caption = match &mut ask {
             Ask::New(name) => Some((crate::tl!("New profile name:"), name)),
             Ask::Rename(name) => Some((crate::tl!("New name:"), name)),
-            Ask::Delete => None,
+            Ask::Delete | Ask::Reset => None,
         };
         if let Some((caption, name)) = caption {
             let label = Text::new(caption).show(ui);
@@ -221,10 +229,15 @@ fn question(app: &CadApp, ui: &mut egui::Ui, sel: &str, st: &mut State, action: 
             // The field takes its own Escape; here it means Cancel.
             cancel |= edit.escaped || crate::framework::field_escaped(&ctx, field_id);
         } else {
-            let text = Text::new(crate::tf!("Delete the profile \"{name}\"?", name = display_name(sel))).show(ui);
+            let (asked, yes) = if matches!(ask, Ask::Reset) {
+                (crate::tf!("Put the profile \"{name}\" back to the defaults?", name = display_name(sel)), crate::tl!("Reset Profile"))
+            } else {
+                (crate::tf!("Delete the profile \"{name}\"?", name = display_name(sel)), crate::tl!("Delete Profile"))
+            };
+            let text = Text::new(asked).show(ui);
             ctx.accesskit_node_builder(text.id, |node| node.set_live(egui::accesskit::Live::Polite));
-            ok = Button::new(crate::tl!("Delete Profile")).show(ui).clicked();
-            // Enter must not delete what one key press asked for.
+            ok = Button::new(yes).show(ui).clicked();
+            // Enter must not undo what one key press asked for.
             let mut no = Button::new(crate::tl!("Cancel"));
             if take_focus {
                 no = no.request_focus(FocusRequest::Take);
@@ -241,16 +254,25 @@ fn question(app: &CadApp, ui: &mut egui::Ui, sel: &str, st: &mut State, action: 
     }
     let params = match &ask {
         Ask::Delete => json!({"action": "delete", "name": sel}),
+        Ask::Reset => json!({"action": "reset", "name": sel}),
         Ask::New(name) | Ask::Rename(name) => {
             // A name that is taken is asked for again rather than lost.
             let renaming = matches!(ask, Ask::Rename(_));
+            // The first profile is shown by its translated name, which is not to become its own.
+            if renaming && name.trim() == display_name(sel) {
+                return answered(&ctx, st);
+            }
             if let Some(taken) = app.profiles.find(name).filter(|n| !renaming || n != sel) {
                 st.message = Some((crate::tf!("There is already a profile named \"{name}\".", name = display_name(&taken)), true));
                 st.ask = Some(ask);
                 st.focus_ask = true;
                 return;
             }
-            if renaming { json!({"action": "rename", "name": sel, "newName": name}) } else { json!({"action": "add", "name": name}) }
+            let params = if renaming { json!({"action": "rename", "name": sel, "newName": name}) } else { json!({"action": "add", "name": name}) };
+            *action = Some(Action::Run(params));
+            // Asked until the command has taken the name.
+            st.ask = Some(ask);
+            return;
         }
     };
     *action = Some(Action::Run(params));
@@ -284,6 +306,9 @@ fn command(app: &mut CadApp, ctx: &egui::Context, params: Value) {
     let mut st = load(ctx);
     match app.run(COMMAND, params) {
         Ok(reply) => {
+            if matches!(what.as_str(), "add" | "rename") {
+                answered(ctx, &mut st);
+            }
             let shown = display_name(&name);
             let mut message = match what.as_str() {
                 "set" => crate::tf!("\"{name}\" is now the current profile.", name = shown),
@@ -308,7 +333,10 @@ fn command(app: &mut CadApp, ctx: &egui::Context, params: Value) {
             }
             st.message = Some((message, false));
         }
-        Err(e) => st.message = Some((e.strip_prefix("options.profile: ").unwrap_or(&e).to_string(), true)),
+        Err(e) => {
+            st.message = Some((e.strip_prefix("options.profile: ").unwrap_or(&e).to_string(), true));
+            st.focus_ask = st.ask.is_some();
+        }
     }
     store(ctx, st);
 }

@@ -113,6 +113,9 @@ fn hostile_saved_profiles_are_capped_and_skipped() {
     let mut b = app();
     b.load_profile(r#"{"profiles": {"A": "not settings", "": {}, "B": [1]}}"#);
     assert_eq!(b.profiles.names(), vec![FIRST.to_string()]);
+    // Of names that only differ in case the second could never be reached.
+    b.load_profile(r#"{"profiles": {"Office": {"PICKBOX": 9}, "office": {"PICKBOX": 5}, "DEFAULT": {}}}"#);
+    assert_eq!(b.profiles.names(), vec![FIRST.to_string(), "Office".to_string()]);
     // A saved profile with a bad setting still applies the rest.
     let mut c = app();
     c.load_profile(r#"{"profiles": {"Odd": {"PICKBOX": 9, "GRIPSIZE": "big", "theme": "sepia"}}}"#);
@@ -252,22 +255,99 @@ fn a_profile_file_from_elsewhere_is_held_to_what_a_profile_is() {
     let folder = "/somewhere/else";
     let text = json!({"format": "cadcraft-profile", "version": 1, "name": "Theirs", "settings": {
         "PICKBOX": 8, "SaveFilePath": folder, "QNEWTEMPLATE": "/somewhere/else.dwt", "reset": true, "junk": "x".repeat(50_000), "theme": "sepia",
+        "GRIPSIZE": "big",
     }});
+    a.run("options", json!({"QNEWTEMPLATE": "/home/me/mine.dwt", "GRIPSIZE": 9})).unwrap();
     let reply = a.run("options.profile", json!({"action": "import", "text": text.to_string()})).unwrap();
     let ignored: Vec<&str> = reply["ignored"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-    for name in ["SaveFilePath", "QNEWTEMPLATE", "junk", "theme"] {
+    for name in ["SaveFilePath", "QNEWTEMPLATE", "junk", "theme", "GRIPSIZE"] {
         assert!(ignored.contains(&name), "{name} is reported: {ignored:?}");
     }
     assert!(!a.profile_json().contains("xxxx"), "what is no setting is not kept");
+    assert_eq!(a.session.settings.gripsize, 9.0, "trying the values changes nothing in use");
     a.run("options.profile", json!({"action": "set", "name": "Theirs"})).unwrap();
     assert_eq!(a.session.settings.pickbox, 8.0);
     let now = a.run("options", json!({})).unwrap();
-    assert!(now["SAVEFILEPATH"] != folder && now["QNEWTEMPLATE"] == "", "the file chooses no folder of this computer");
+    assert!(now["SAVEFILEPATH"] != folder && now["QNEWTEMPLATE"] == "/home/me/mine.dwt", "the file chooses no folder of this computer");
 
     // Nor does a file made here name this computer's.
-    a.run("options", json!({"QNEWTEMPLATE": "/home/me/mine.dwt"})).unwrap();
     let text = a.run("options.profile", json!({"action": "export"})).unwrap()["text"].to_string();
     assert!(text.contains("PICKBOX") && !text.contains("mine.dwt") && !text.contains("SAVEFILEPATH"), "{text}");
+
+    // Everything such a file does hold can be used, and what is past the most a profile holds is named.
+    let mut whole: serde_json::Value = serde_json::from_str(&serde_json::from_str::<String>(&text).unwrap()).unwrap();
+    let reply = a.run("options.profile", json!({"action": "import", "text": whole.to_string()})).unwrap();
+    assert!(reply.get("ignored").is_none(), "{reply}");
+    let settings = whole["settings"].as_object_mut().unwrap();
+    for i in 0..600 {
+        settings.insert(format!("a{i}"), json!(1));
+    }
+    let reply = a.run("options.profile", json!({"action": "import", "text": whole.to_string()})).unwrap();
+    assert!(reply["ignored"].as_array().unwrap().len() >= 600);
+}
+
+fn copied(h: &Harness<'static, CadApp>) -> Option<String> {
+    h.output().platform_output.commands.iter().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+}
+
+/// The buttons act on the profile selected, not on the current one.
+#[test]
+fn a_profile_that_is_not_current_is_copied_and_reset_by_itself() {
+    let mut a = app();
+    a.run("options", json!({"PICKBOX": 7})).unwrap();
+    a.run("options.profile", json!({"action": "add", "name": "Night"})).unwrap();
+    a.run("options", json!({"PICKBOX": 5})).unwrap();
+    a.ui.dialog = Some("options:profiles".into());
+    let mut h = harness(a);
+    let pick_box = |h: &mut Harness<'static, CadApp>| {
+        h.get_by_label("Copy as JSON").click();
+        let text = (0..3).find_map(|_| {
+            h.step();
+            copied(h)
+        });
+        serde_json::from_str::<serde_json::Value>(&text.expect("copied")).unwrap()["PICKBOX"].as_f64()
+    };
+    assert_eq!(pick_box(&mut h), Some(5.0));
+    click(&mut h, "Night");
+    assert_eq!(pick_box(&mut h), Some(7.0));
+
+    // Its settings are gone for good, so that is asked first.
+    click(&mut h, "Reset to Defaults");
+    assert!(h.get_by_label("Cancel").accesskit_node().is_focused());
+    click(&mut h, "Cancel");
+    assert_eq!(pick_box(&mut h), Some(7.0));
+    click(&mut h, "Reset to Defaults");
+    click(&mut h, "Reset Profile");
+    assert_eq!(pick_box(&mut h), None, "all defaults");
+    assert_eq!(h.state().session.settings.pickbox, 5.0);
+}
+
+/// A name the command refuses can be typed on, and the shown name of the first profile is not
+/// taken for a new one.
+#[test]
+fn a_name_is_asked_for_until_it_is_taken() {
+    let mut a = app();
+    for i in 1..cadcraft_ui_egui::options::MAX_PROFILES {
+        a.run("options.profile", json!({"action": "add", "name": format!("P{i}")})).unwrap();
+    }
+    a.ui.dialog = Some("options:profiles".into());
+    let mut h = harness(a);
+    click(&mut h, "Save as New Profile...");
+    type_name(&mut h, "New profile name:", "One more");
+    let field = h.get_by_role_and_label(Role::TextInput, "New profile name:");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("One more"));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    h.state_mut().run("options", json!({"interfaceLanguage": "it"})).unwrap();
+    h.run_steps(3);
+    let it = |s: &'static str| cadcraft_ui_egui::i18n::tr("it", s);
+    let shown = it(FIRST);
+    assert_ne!(shown, FIRST);
+    click(&mut h, it("Rename..."));
+    type_name(&mut h, it("New name:"), shown);
+    assert_eq!(h.state().profiles.current, FIRST);
+    assert!(h.query_by_role_and_label(Role::TextInput, it("New name:")).is_none());
 }
 
 /// Automation can rename the profile a question is about: the answer must not go to another one.

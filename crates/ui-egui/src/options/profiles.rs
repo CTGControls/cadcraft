@@ -104,12 +104,18 @@ impl Profiles {
             self.current = n;
         }
         if let Some(obj) = v.get("profiles").and_then(Value::as_object) {
-            self.saved = obj
-                .iter()
-                .filter_map(|(n, s)| Some((valid_name(n).ok()?, settings_of(s)?.0)))
-                .filter(|(n, _)| !n.eq_ignore_ascii_case(&self.current))
-                .take(MAX_PROFILES - 1)
-                .collect();
+            self.saved.clear();
+            for (n, s) in obj {
+                if self.saved.len() == MAX_PROFILES - 1 {
+                    break;
+                }
+                // Two names that differ in case only are one: the second could not be reached.
+                if let Some(n) = valid_name(n).ok().filter(|n| self.find(n).is_none())
+                    && let Some((s, _)) = settings_of(s)
+                {
+                    self.saved.insert(n, s);
+                }
+            }
         }
     }
 }
@@ -128,18 +134,19 @@ fn valid_name(n: &str) -> Result<String, String> {
 fn settings_of(v: &Value) -> Option<(Value, Vec<String>)> {
     let mut kept = Map::new();
     let mut ignored = Vec::new();
-    for (k, v) in v.as_object()?.iter().take(MAX_SETTINGS) {
+    for (i, (k, v)) in v.as_object()?.iter().enumerate() {
         if named(NOT_IN_PROFILE, k) || named(DRAWING_VARS, k) {
             continue;
         }
-        let usable = match super::parse_ui(k, v, &mut super::UiChanges::default()) {
-            Ok(true) => true,
-            // The engine's: `set` checks the value, here only that it is a small one.
-            Ok(false) => {
-                is_profile_var(k) && !v.is_object() && !v.is_array() && v.as_str().is_none_or(|s| s.chars().count() <= super::MAX_PATH_CHARS)
-            }
-            Err(_) => false,
-        };
+        let usable = i < MAX_SETTINGS
+            && match super::parse_ui(k, v, &mut super::UiChanges::default()) {
+                Ok(true) => true,
+                // The engine's: `set` and `import` check the value, here only that it is a small one.
+                Ok(false) => {
+                    is_profile_var(k) && !v.is_object() && !v.is_array() && v.as_str().is_none_or(|s| s.chars().count() <= super::MAX_PATH_CHARS)
+                }
+                Err(_) => false,
+            };
         if usable {
             kept.insert(k.clone(), v.clone());
         } else {
@@ -147,6 +154,22 @@ fn settings_of(v: &Value) -> Option<(Value, Vec<String>)> {
         }
     }
     Some((Value::Object(kept), ignored))
+}
+
+/// Take the engine's settings whose value it does not take out of `settings`; their names.
+fn take_refused(settings: &mut Map<String, Value>) -> Vec<String> {
+    // Tried on a session of its own, so nothing in use changes.
+    let mut trial = cadcraft_engine::Session::empty();
+    let mut refused = Vec::new();
+    settings.retain(|k, v| {
+        let one: Map<String, Value> = std::iter::once((k.clone(), v.clone())).collect();
+        let taken = !is_profile_var(k) || cadcraft_engine::cmd::options::apply(&mut trial, &Value::Object(one)).is_ok();
+        if !taken {
+            refused.push(k.clone());
+        }
+        taken
+    });
+    refused
 }
 
 /// The current settings as a profile keeps them.
@@ -172,9 +195,14 @@ fn bounded(settings: Value) -> Result<Value, String> {
 
 /// Make `settings` the live settings: the defaults, then each setting that is still valid; the
 /// names of the others are returned. The bars, panels and their layout are in no profile, so they
-/// stay (a plain reset brings them back).
+/// stay (a plain reset brings them back), and so does the default template when `settings` name none:
+/// those of an imported file never do, and it must not take this computer's away.
 fn apply(app: &mut CadApp, settings: &Value) -> Vec<String> {
+    let template = app.session.settings.qnewtemplate.clone();
     super::reset_preferences(app);
+    if !settings.as_object().is_some_and(|m| m.keys().any(|k| named(&["QNEWTEMPLATE"], k))) {
+        app.session.settings.qnewtemplate = template;
+    }
     // Usually every setting is valid, and they are changed in one go.
     if super::run_json(app, settings).is_ok() {
         return Vec::new();
@@ -216,7 +244,7 @@ fn fresh(app: &CadApp, p: &Value, key: &str) -> Result<String, String> {
 }
 
 /// The settings of the profile called `name` (the current one's are the live settings).
-fn settings(app: &CadApp, name: &str) -> Value {
+pub(super) fn settings(app: &CadApp, name: &str) -> Value {
     if name == app.profiles.current { snapshot(app) } else { app.profiles.saved.get(name).cloned().unwrap_or_else(|| json!({})) }
 }
 
@@ -375,6 +403,7 @@ pub fn run(app: &mut CadApp, p: &Value) -> Result<Value, String> {
             if let Some(m) = s.as_object_mut() {
                 ignored.extend(m.keys().filter(|k| named(THIS_COMPUTER, k)).cloned());
                 m.retain(|k, _| !named(THIS_COMPUTER, k));
+                ignored.extend(take_refused(m));
             }
             let name = match p.get("name") {
                 Some(_) => fresh(app, p, "name")?,

@@ -59,7 +59,7 @@ mod profiles_tab;
 
 pub use dialog::dialog;
 pub(crate) use dialog::shows_display;
-pub use profiles::{FIRST, MAX_PROFILES, Profiles};
+pub use profiles::{COMMAND as PROFILE_COMMAND, FIRST, MAX_PROFILES, Profiles};
 
 use egui::Color32;
 use serde_json::{Map, Value, json};
