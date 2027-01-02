@@ -495,18 +495,25 @@ fn cached(d: &Drawing, store: &EntityStore) -> Option<Arc<SpatialIndex>> {
     Some(ix)
 }
 
-/// An index of `store` built afresh. The most recent index that measures as `d` does is the
-/// likeliest ancestor of this store (one edit ago): its unchanged chunks are reused. With none, one
-/// that does but for the layers hidden serves (a layer was just turned off). The very last
-/// one may measure at another annotation scale ([`crate::DocState::pick_doc`]). Built outside the lock so other
-/// threads aren't blocked.
+/// An index of `store` built afresh. The most recent index that measures as `d` does and shares a
+/// chunk with `store` is the likeliest ancestor of this store (one edit ago): its unchanged chunks
+/// are reused. With none, the most recent one that does but for the layers hidden serves (a layer
+/// was just turned off). An index sharing no chunk with `store`, such as that of another space,
+/// has nothing to reuse and is left out. The very last one may measure at another annotation scale
+/// ([`crate::DocState::pick_doc`]). Built outside the lock so other threads aren't blocked.
 fn build(d: &Drawing, store: &EntityStore) -> SpatialIndex {
-    let prev = {
-        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let latest = |like: fn(&Context, &Drawing) -> bool| cache.iter().rev().find(|ix| like(&ix.context, d)).cloned();
-        latest(Context::is_of).or_else(|| latest(Context::is_of_but_layers))
-    };
+    let prev = ancestor(&CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner), d, store);
     SpatialIndex::build_from(d, store, prev.as_deref())
+}
+
+/// The index in `cache` (the most recent last) that [`build`] reuses for `store`.
+fn ancestor(cache: &[Arc<SpatialIndex>], d: &Drawing, store: &EntityStore) -> Option<Arc<SpatialIndex>> {
+    // A chunk key is its address, kept alive by the store each cached index holds, so an index
+    // with a key of `store` has that very chunk: it is of this space, not of another.
+    let keys: std::collections::HashSet<usize> = store.chunk_slices().map(|(key, _)| key).collect();
+    let of_store = |ix: &SpatialIndex| ix.chunks.iter().any(|(_, c)| keys.contains(&c.key));
+    let latest = |like: fn(&Context, &Drawing) -> bool| cache.iter().rev().find(|ix| like(&ix.context, d) && of_store(ix)).cloned();
+    latest(Context::is_of).or_else(|| latest(Context::is_of_but_layers))
 }
 
 /// Keeps `ix` as the most recent index, dropping the oldest past [`CACHE_SIZE`].
@@ -1172,6 +1179,31 @@ mod tests {
         let relayered = was.context.relayered(&d);
         assert!(!relayered.is_empty() && !d.model.iter().any(|e| relayered.resizes(e)), "none is measured again");
         assert!(was.chunks.iter().zip(&is.chunks).all(|((_, a), (_, b))| Arc::ptr_eq(a, b)));
+    }
+
+    /// After a layer change, the index of another space built meanwhile measures as the drawing
+    /// does, but shares nothing with the store: the older index of the store is reused, not it.
+    #[test]
+    fn a_layer_change_reuses_the_index_of_the_same_space() {
+        let mut d = drawing(5, 1500);
+        d.ensure_layer("plain");
+        let was = Arc::new(SpatialIndex::build(&d, &d.model));
+        d.layer_mut("plain").unwrap().on = false;
+        let mut other = EntityStore::new();
+        for i in 0..MIN_INDEXED as u64 {
+            other.push(Entity::new(
+                cadcraft_doc::Handle(2_000_000 + i),
+                EntityKind::Circle(cadcraft_doc::Circle { center: v3(0.0, 0.0), radius: 1.0 }),
+            ));
+        }
+        let beside = Arc::new(SpatialIndex::build(&d, &other));
+        assert!(beside.matches(&d, &other) && !was.matches(&d, &d.model));
+        let cache = vec![was.clone(), beside.clone()];
+        let prev = ancestor(&cache, &d, &d.model).expect("an ancestor");
+        assert!(Arc::ptr_eq(&prev, &was));
+        let is = SpatialIndex::build_from(&d, &d.model, Some(&prev));
+        assert!(was.chunks.iter().zip(&is.chunks).all(|((_, a), (_, b))| Arc::ptr_eq(a, b)));
+        assert!(ancestor(&cache, &d, &EntityStore::new()).is_none());
     }
 
     /// A text stored without a height measures at TEXTSIZE (or its style's fixed height), so a
