@@ -264,6 +264,16 @@ fn check_seed(d: &Drawing) -> Drawing {
     assert_eq!(back.handseed, read(&d1).handseed, "the next handle moved");
     assert!(d2 == d1, "second reopen-and-save changed the file");
     assert!(d3 == d2, "third reopen-and-save changed the file");
+    // A new object takes that next handle, not one past the records made again on save, and the
+    // saved seed moves by that one only (#1177).
+    let mut edited = read(&d3);
+    let next = edited.handseed;
+    let line = Line { a: Vec3::ZERO, b: Vec3::new(1.0, 1.0, 0.0) };
+    let h = edited.add(&Space::Model, Common::default(), EntityKind::Line(line)).unwrap();
+    assert_eq!(h.0, next, "the new object skipped handles");
+    let again = read(&cadcraft_io::write_dxf(&edited));
+    assert!(matches!(again.entity(h).map(|e| &e.kind), Some(EntityKind::Line(_))));
+    assert_eq!(again.handseed, edited.handseed, "the saved seed moved");
     back
 }
 
