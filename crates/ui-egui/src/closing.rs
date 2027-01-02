@@ -13,11 +13,15 @@
 
 use std::collections::VecDeque;
 
-use egui::{RichText, vec2};
+use craft::ui::contract::{Bind, Props, Show, ShowContainer};
+use craft::ui::dialog::Dialog;
+use craft::ui::display::{Shade, Text};
+use craft::ui::layout_components::Stack;
+use craft::ui::runtime::focus::Initial;
+use craft::ui::sections::{DialogRole, FooterButton};
 use serde_json::{Value, json};
 
 use crate::CadApp;
-use crate::theme::Tokens;
 
 /// The user's answer to "Save changes to …?".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +72,10 @@ impl CadApp {
     /// about each drawing first and quit once all are dealt with. Returns whether the close has to
     /// wait (the caller then cancels the window close).
     pub fn request_quit(&mut self) -> bool {
+        if self.file_providers.busy() {
+            self.set_status("Finish or cancel the pending file provider operation before quitting");
+            return true;
+        }
         if self.quit_confirmed || !self.session.docs.iter().any(|d| d.is_dirty()) {
             return false;
         }
@@ -171,6 +179,10 @@ impl CadApp {
     }
 
     fn begin_close(&mut self, uids: Vec<u64>) {
+        if self.file_providers.busy() {
+            self.set_status("Finish or cancel the pending file provider operation before closing");
+            return;
+        }
         if self.closing.is_some() {
             // A prompt is already open; it has to be answered first.
             return;
@@ -226,43 +238,36 @@ impl CadApp {
 }
 
 /// The "Save changes to …?" modal while a close request waits for an answer.
-pub fn prompt(app: &mut CadApp, ctx: &egui::Context) {
-    if app.closing.is_none() {
-        return;
-    }
-    let Some(title) = app.close_prompt().map(str::to_string) else {
+pub fn prompt(app: &mut CadApp, ui: &mut egui::Ui) {
+    let Some(closing) = &app.closing else { return };
+    let (Some(drawing), Some(title)) = (closing.asking, app.close_prompt()) else {
         app.advance_close();
         return;
     };
-    let t = Tokens::get();
-    let mut choice = None;
-    crate::modal::instant(ctx, egui::Id::unique("cc_close_prompt")).show(ctx, |ui| {
-        ui.set_width(360.0);
-        ui.label(RichText::new(crate::tl!("CADCraft")).strong());
-        ui.add_space(4.0);
-        ui.label(crate::tf!("Save changes to {name}?", name = title));
-        ui.label(RichText::new(crate::tl!("Your changes will be lost if you don't save them.")).color(t.text_dim));
-        ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let size = vec2(84.0, 22.0);
-            let save = ui.add(egui::Button::new(RichText::new(crate::tl!("Save")).color(t.text)).fill(t.accent).min_size(size));
-            if save.clicked() {
-                choice = Some(Choice::Save);
-            }
-            if ui.add(egui::Button::new(crate::tl!("Cancel")).min_size(size)).clicked() {
-                choice = Some(Choice::Cancel);
-            }
-            if ui.add(egui::Button::new(crate::tl!("Don't Save")).min_size(size)).clicked() {
-                choice = Some(Choice::Discard);
-            }
+    // A bare Enter from a command or dialog underneath must not save the drawing.
+    // Keep the Save accent, but wait for an explicit choice.
+    let choices = [
+        (Choice::Save, crate::tl!("Save"), DialogRole::Accept),
+        (Choice::Discard, crate::tl!("Don't Save"), DialogRole::Alternate),
+        (Choice::Cancel, crate::tl!("Cancel"), DialogRole::Cancel),
+    ];
+    let shown = Dialog::prompt(crate::tl!("CADCraft"))
+        .id_salt(("cc_close_prompt", drawing))
+        .automation_key("cc_close_prompt")
+        .opened(Bind::given(true))
+        .initial_focus(Initial::Keep)
+        .close_on_enter(false)
+        .buttons(choices.map(|(_, label, role)| FooterButton::new(label, role)))
+        .show(ui, |ui, _| {
+            Stack::new().show(ui, |ui, _| {
+                Text::new(crate::tf!("Save changes to {name}?", name = title)).show(ui);
+                Text::new(crate::tl!("Your changes will be lost if you don't save them.")).shade(Shade::Muted).show(ui);
+            });
         });
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            choice = Some(Choice::Cancel);
-        }
-    });
-    if let Some(c) = choice {
-        app.answer_close(c);
-        ctx.request_repaint();
+    if shown.output.closed.is_some() {
+        let choice = shown.output.picked.and_then(|at| choices.get(at)).map_or(Choice::Cancel, |&(choice, _, _)| choice);
+        app.answer_close(choice);
+        ui.ctx().request_repaint();
     }
 }
 
@@ -308,6 +313,28 @@ mod tests {
             ..Services::default()
         };
         slot
+    }
+
+    #[test]
+    fn closing_waits_for_an_explicit_save() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let mut app = app_with(&["A", "B"]);
+        let answer = deferred_save(&mut app);
+        dirty(&mut app, 0);
+        app.request_close(Some(0));
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(800.0, 600.0))
+            .build_ui_state(|ui, app: &mut CadApp| super::prompt(app, ui), app);
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(answer.borrow().is_none(), "a bare Enter must not start saving");
+        assert_eq!(h.state().close_prompt(), Some("A"));
+        h.get_by_role_and_label(egui::accesskit::Role::Button, crate::tl!("Save")).click();
+        h.run_steps(3);
+        assert!(answer.borrow().is_some(), "choosing Save opens the Save dialog");
     }
 
     /// While the prompt's Save dialog is open, Don't Save (or Save again) does not race it; when
@@ -448,7 +475,10 @@ mod tests {
         use egui::{ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
         let mut input = egui::RawInput::default();
         input.viewports.insert(ViewportId::ROOT, ViewportInfo { events: vec![ViewportEvent::Close], ..Default::default() });
-        let mut out = ctx.run_ui(input, |ui| app.logic(ui.ctx()));
+        let mut out = ctx.run_ui(input, |ui| {
+            app.logic(ui.ctx());
+            app.close_path(ui.ctx());
+        });
         out.textures_delta.clear();
         out.viewport_output.get(&ViewportId::ROOT).is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose))
     }
@@ -457,8 +487,10 @@ mod tests {
     #[test]
     fn window_close_with_unsaved_changes_is_held() {
         let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
         let mut app = app_with(&["A"]);
-        assert!(!close_frame(&mut app, &ctx), "a saved drawing closes without asking");
+        // Only the app's decision: a close that goes ahead ends in the platform's quit, which macOS answers by cancelling it.
+        assert!(!app.request_quit(), "a saved drawing closes without asking");
         dirty(&mut app, 0);
         assert!(close_frame(&mut app, &ctx), "unsaved changes must cancel the close");
         assert_eq!(app.close_prompt(), Some("A"));
@@ -468,11 +500,12 @@ mod tests {
     #[test]
     fn programmatic_quit_skips_the_prompt() {
         let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
         let mut app = app_with(&["A"]);
         dirty(&mut app, 0);
         let (req, _rx) = crate::control::ControlRequest::new("app.quit", json!({}));
         let _ = crate::control::handle(&mut app, &ctx, &req);
-        assert!(!close_frame(&mut app, &ctx));
+        assert!(!app.request_quit());
         assert!(app.closing.is_none());
     }
 
