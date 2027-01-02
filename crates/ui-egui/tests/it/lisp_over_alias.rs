@@ -29,6 +29,9 @@ fn a_dotted_name_takes_the_app_route_of_the_built_in_command() {
     let mut app = CadApp::new(Session::new(), Services::default());
     app.cmdline("_.LAYER");
     assert_eq!(app.ui.dialog.as_deref(), Some("layers"));
+    // A dotted paste waits for the system clipboard: nothing is reported or started yet.
+    assert_eq!(app.cmdline("_.PASTECLIP"), None);
+    assert!(!app.session.prompting());
     // `.` asks for the built-in command, so a routine named like its alias does not take it.
     app.ui.dialog = None;
     app.session.cmdline("(defun c:la () (command \"_.CIRCLE\" '(0 0) 5) (princ))").unwrap();
