@@ -1163,6 +1163,10 @@ fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
     }
     if let Some(t) = group(290) {
         layer.plot = t.i64() != 0;
+        // As with `layer.new`, a list can't ask for a plottable Defpoints.
+        if layer.plot && cadcraft_doc::Layer::never_plots(&name) {
+            return Value::Nil;
+        }
     }
     if let Some(t) = group(370) {
         // A layer's lineweight is Default (-3) or a standard weight, never ByLayer / ByBlock.

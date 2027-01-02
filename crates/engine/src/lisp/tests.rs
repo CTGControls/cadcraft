@@ -3088,6 +3088,17 @@ fn entmake_layer_refuses_a_name_that_differs_only_in_case() {
     assert_eq!(s.doc().unwrap().layers.len(), before);
 }
 
+#[test]
+fn entmake_layer_never_plots_defpoints() {
+    let mut s = session();
+    // A drawing read from a file may lack the Defpoints a new drawing has.
+    s.doc_mut().unwrap().layers = vec![cadcraft_doc::Layer::default()].into();
+    assert_eq!(ok(&mut s, "(entmake '((0 . \"LAYER\") (2 . \"DEFPOINTS\") (290 . 1)))"), "nil");
+    assert!(s.doc().unwrap().layer("Defpoints").is_none());
+    ok(&mut s, "(entmake '((0 . \"LAYER\") (2 . \"Defpoints\")))");
+    assert!(!s.doc().unwrap().layer("Defpoints").unwrap().plot);
+}
+
 /// #3002: routines that update menus or the status line called `menucmd` and `grtext`, which were
 /// undefined, so the routine stopped with "no function definition". Headless they show nothing but
 /// return as AutoLISP does: `grtext` its text, `menucmd` nil (or the text of a plain `M=` string).

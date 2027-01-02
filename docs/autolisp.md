@@ -240,7 +240,7 @@ lineweight (a standard one, or -3 for Default). Only group 2 is required; a laye
 others is on, thawed, unlocked, plotted, colour 7, Continuous, Default lineweight. It returns nil
 and makes no layer for a name that is missing, not text, invalid or already in use (any case); a
 colour of 0 or beyond ±255, or a true colour outside 0 to 16777215; a linetype the drawing doesn't
-have, or ByLayer or ByBlock; any other lineweight; and a `-3` group that is bad or holds
+have, or ByLayer or ByBlock; any other lineweight; 290 other than 0 on the layer Defpoints, which is never plotted; and a `-3` group that is bad or holds
 application data, which a layer has nowhere to keep. An existing layer is not changed.
 
 An INSERT in the drawing (not one inside a block definition) has its attributes as records
