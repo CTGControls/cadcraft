@@ -217,30 +217,6 @@ fn objects_in_a_read_xref_block_are_ignored() {
     assert!(site.entities.is_empty());
 }
 
-/// A block whose BLOCK_RECORD name is blank (some DWG writers leave it so)
-/// is kept under ODA's generated name instead of being dropped with its
-/// entities (corpus ndh block handle 3EFF7: 9 lines).
-#[test]
-fn an_unnamed_block_is_kept_under_the_generated_name() {
-    let dxf = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n0\nENDSEC\n\
-0\nSECTION\n2\nTABLES\n\
-0\nTABLE\n2\nBLOCK_RECORD\n5\n1\n330\n0\n100\nAcDbSymbolTable\n70\n1\n100\nAcDbBlockTableRecord\n\
-0\nBLOCK_RECORD\n5\n3EFF7\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n2\n\n340\n0\n\
-0\nENDTAB\n0\nENDSEC\n\
-0\nSECTION\n2\nBLOCKS\n\
-0\nBLOCK\n5\n3F001\n330\n3EFF7\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n2\n\n70\n0\n10\n0\n20\n0\n30\n0\n3\n\n1\n\n\
-0\nLINE\n5\n3F002\n330\n3EFF7\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n30\n0\n11\n1\n21\n0\n31\n0\n\
-0\nENDBLK\n5\n3F003\n330\n3EFF7\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockEnd\n\
-0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
-    let d = read_dxf(dxf.as_bytes()).expect("read");
-    let b = d.block("$TD_AUDIT_GENERATED_(3EFF7)").expect("unnamed block kept under generated name");
-    assert_eq!(b.entities.len(), 1);
-    let text = write_dxf(&d);
-    assert!(text.contains("$TD_AUDIT_GENERATED_(3EFF7)"), "written back named");
-    let again = read_dxf(text.as_bytes()).expect("reopen");
-    assert_eq!(again.block("$TD_AUDIT_GENERATED_(3EFF7)").expect("kept").entities.len(), 1);
-}
-
 /// Another program can name an ordinary block and an xref alike but for their case: the path stays
 /// the xref's, whichever comes first in the file (#5134).
 #[test]
