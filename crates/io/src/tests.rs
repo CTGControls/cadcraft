@@ -7195,6 +7195,35 @@ fn an_arbitrary_handle_saved_as_read_names_no_record_of_a_dwg() {
     assert_eq!(kept, expected, "no value is lost, and none is the number of a record");
 }
 
+/// The same values outlive another save: the drawing has no variable dictionary, so its first DWG gets one from
+/// the encoder, and the next save, after an edit, writes those records too (#4775).
+#[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
+#[test]
+fn an_arbitrary_handle_outlives_a_reopened_edited_and_saved_dwg() {
+    crate::dwg_worker::allow_in_process();
+    let values: String = (0x1000..0x1800).map(|h| format!("320\n{h:X}\n")).collect();
+    let src = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$HANDSEED\n5\n100\n0\nENDSEC\n\
+         0\nSECTION\n2\nOBJECTS\n0\nDICTIONARY\n5\n10\n330\n0\n100\nAcDbDictionary\n281\n1\n3\nDEMO\n350\n11\n\
+         0\nXRECORD\n5\n11\n330\n10\n100\nAcDbXrecord\n280\n1\n{values}0\nENDSEC\n0\nEOF\n"
+    );
+    let save = |d: &Drawing| {
+        let dwg = write_dwg(d, Version::R2018).unwrap().0;
+        let pairs = dxf_pairs(&String::from_utf8(craft_dwg::dwg_to_dxf(&dwg).unwrap()).unwrap());
+        let record = dxf_records(&pairs, "XRECORD").into_iter().find(|r| group(r, "320").is_some()).expect("the XRECORD");
+        let kept: Vec<String> = record.iter().filter(|p| p.0 == "320").map(|p| p.1.clone()).collect();
+        let records: std::collections::HashSet<String> = pairs.iter().filter(|p| p.0 == "5" || p.0 == "105").map(|p| p.1.clone()).collect();
+        (dwg, kept, records)
+    };
+    let (dwg, first, _) = save(&read(src.as_bytes(), "x.dxf").unwrap());
+    assert!(first.iter().any(|v| v != "0"), "the first save keeps values");
+    let mut d = read(&dwg, "x.dwg").unwrap();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(10.0, 5.0, 0.0) })).unwrap();
+    let (_, second, records) = save(&d);
+    assert_eq!(second, first, "the edit and the second save change no value");
+    assert!(!second.iter().any(|v| records.contains(v)), "no value is the number of a record");
+}
+
 /// The DWG writer adds its full variable dictionary when a lone table-style dictionary is omitted
 /// (#3972). A reference to either record keeps both, so the pointer stays valid.
 #[test]
