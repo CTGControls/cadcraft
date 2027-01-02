@@ -410,13 +410,25 @@ impl SelectThen {
         }
     }
 
+    /// The Copy option of ROTATE and SCALE. A copy leaves the originals alone, so those on locked
+    /// layers take part too.
+    fn choose_copy(&mut self, s: &Session) {
+        self.copy_mode = true;
+        if matches!(self.op, Op::Rotate | Op::Scale) {
+            self.objs = self.sel.picked.clone();
+        }
+        if self.op == Op::Scale {
+            self.measure(s);
+        }
+    }
+
     /// SCALE Reference: reference length (typed, or two points), then new length (typed, a point
     /// measured from the base point, or two points after `Points`). The scale factor is new length /
     /// reference length.
     fn scale_reference(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         let Some(base) = self.pts.first().copied() else { return Ok(Step::Done) };
         if matches!(&i, Input::Keyword(k) if k == "Copy") {
-            self.copy_mode = true;
+            self.choose_copy(s);
             s.echo("Scaling a copy of the selected objects.");
             return Ok(Step::Continue);
         }
@@ -833,14 +845,7 @@ impl Interactive for SelectThen {
                 Ok(Step::Continue)
             }
             (_, _, Input::Keyword(kw)) if kw == "Copy" => {
-                self.copy_mode = true;
-                // A copy leaves the originals alone, so those on locked layers take part too.
-                if matches!(self.op, Op::Rotate | Op::Scale) {
-                    self.objs = self.sel.picked.clone();
-                }
-                if self.op == Op::Scale {
-                    self.measure(s);
-                }
+                self.choose_copy(s);
                 s.echo("Rotating/scaling a copy of the selected objects.");
                 Ok(Step::Continue)
             }

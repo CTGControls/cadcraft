@@ -186,3 +186,19 @@ fn rotate_and_scale_copy_include_objects_on_locked_layers() {
         }
     }
 }
+
+/// Copy chosen inside SCALE Reference, at either length prompt, copies the locked objects too.
+#[test]
+fn scale_reference_then_copy_includes_objects_on_locked_layers() {
+    for script in ["0,0\nr\nc\n1\n2\n", "0,0\nr\n1\nc\n2\n"] {
+        let (mut s, _, held) = drawing(1);
+        s.cmdline("scale").unwrap();
+        s.cmdline("all").unwrap();
+        s.cmdline("").unwrap();
+        s.script(script).unwrap();
+        assert!(s.running.is_none(), "{script:?}");
+        let lines = s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Line(_))).count();
+        assert_eq!(lines, 4, "{script:?}");
+        assert_eq!(start(&s, held[0]), (0.0, 5.0), "{script:?}");
+    }
+}
