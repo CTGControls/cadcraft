@@ -963,6 +963,7 @@ impl CadApp {
         // The app's own names answer in any case here, as they do typed.
         let ui_name = if own { lower.as_str() } else { name };
         if !lisp_wins && menus::run_ui_command(self, ui_name, &Value::Null).is_some() {
+            self.record_file_command(ui_name);
             return None;
         }
         if unknown_app_name(&lower) {
@@ -974,6 +975,16 @@ impl CadApp {
         let error = self.session.start(name).err()?.to_string();
         self.session.echo(error.clone());
         Some(error)
+    }
+
+    /// OPEN, SAVEAS and QSAVE that the interface handled never reached `Session::start`: record
+    /// them here, where a person started them, so Enter repeats them. Internal calls through
+    /// [`CadApp::run`] (the close prompt's Save) are not recorded.
+    fn record_file_command(&mut self, name: &str) {
+        let id = cadcraft_engine::cmd::resolve_alias(name.trim_start_matches(['_', '.']));
+        if matches!(id.as_str(), "open" | "saveas" | "qsave") {
+            self.session.last_command = Some(id);
+        }
     }
 
     /// Run again what Repeat offers. A routine of the drawing goes to the engine as it is: one
@@ -1073,6 +1084,7 @@ impl CadApp {
                 {
                     self.session.echo(crate::tf!("There is no file system here to open {file} from; choose the file instead.", file = file));
                 }
+                self.record_file_command(&name);
                 return None;
             }
             if !json_form && unknown_app_name(&name) {

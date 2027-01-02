@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use cadcraft_engine::Session;
+use cadcraft_ui_egui::closing::Choice;
 use cadcraft_ui_egui::{CadApp, Services, menus};
 use serde_json::json;
 
@@ -213,6 +214,18 @@ fn enter_after_a_typed_save_repeats_the_save() {
     app.ui.dialog = None;
     assert_eq!(app.cmdline(""), None, "repeating SAVEAS is not refused");
     assert_eq!(app.ui.dialog.as_deref(), Some("saveas"), "repeating SAVEAS opens its dialog again");
+}
+
+/// The close prompt's Save is not a command the user started: Enter afterwards must not save
+/// whichever drawing is then in front.
+#[test]
+fn saving_from_the_close_prompt_leaves_what_enter_repeats() {
+    let (mut app, picks) = app();
+    app.cmdline("CIRCLE 0,0 5");
+    app.request_close(None);
+    app.answer_close(Choice::Save);
+    assert_eq!(picks.get(), 1, "the prompt's Save asks where to save the unnamed drawing");
+    assert_eq!(app.session.last_command.as_deref(), Some("circle"));
 }
 
 #[test]

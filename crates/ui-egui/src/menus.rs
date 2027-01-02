@@ -590,13 +590,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
     // command; a built-in alias resolves to its own command and keeps its meaning there.
     let file_id =
         if no_path && !id.starts_with("ui.") { cadcraft_engine::cmd::resolve_alias(id.trim_start_matches(['_', '.'])) } else { String::new() };
-    let id = if matches!(file_id.as_str(), "open" | "saveas" | "qsave") {
-        // The picker handles it without `Session::start`, so Enter repeats it as it would there.
-        app.session.last_command = Some(file_id.clone());
-        file_id.as_str()
-    } else {
-        id
-    };
+    let id = if matches!(file_id.as_str(), "open" | "saveas" | "qsave") { file_id.as_str() } else { id };
     if let Some(result) = route_ui_subsystems(app, id, params) {
         return Some(result);
     }
