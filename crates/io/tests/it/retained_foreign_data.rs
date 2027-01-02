@@ -166,3 +166,23 @@ fn a_proxy_from_another_drawing_takes_no_class_of_this_one() {
     assert_eq!(d.foreign.proxy_class(&tags), None);
     assert!(section(&write_dxf(&d), "ENTITIES").iter().all(|r| r.0 != "ACAD_PROXY_ENTITY"));
 }
+
+#[test]
+fn a_copied_viewport_does_not_name_the_originals_sun() {
+    let viewport = "0\nVIEWPORT\n5\nA1\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n10\n5\n20\n5\n30\n0\n40\n8\n41\n6\n\
+                    68\n2\n69\n2\n12\n0\n22\n0\n45\n10\n361\nB1\n";
+    let sun = "0\nSUN\n5\nB1\n330\nA1\n100\nAcDbSun\n90\n1\n290\n1\n40\n0.75\n";
+    let mut d = read_dxf(file("", "", viewport, sun).as_bytes()).expect("read");
+    // As COPY does: the same viewport, its extra groups included, under a new handle.
+    let handle = d.new_handle();
+    let layout = d.layouts.iter_mut().find(|l| l.entities.iter().any(|e| e.handle.hex() == "A1")).expect("the viewport's layout");
+    let mut copy = layout.entities.iter().find(|e| e.handle.hex() == "A1").map(|e| (**e).clone()).expect("the viewport");
+    copy.handle = handle;
+    layout.entities.push(copy);
+    let text = write_dxf(&d);
+    let entities = section(&text, "ENTITIES");
+    let named = |h: &str| value(find(&entities, "VIEWPORT", 5, h), 361);
+    let objects = section(&text, "OBJECTS");
+    assert_eq!(named("A1"), value(find(&objects, "SUN", 40, "0.75"), 5), "the original keeps its sun");
+    assert_eq!(named(&handle.hex()).as_deref(), Some("0"), "the copy names none");
+}

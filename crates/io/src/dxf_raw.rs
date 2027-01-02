@@ -2515,19 +2515,37 @@ fn extra_for<'a>(
 /// ([`cadcraft_doc::Viewport::extra`]).
 type XdataOf<'a> = HashMap<Handle, Own<'a>>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Own<'a> {
     xdata: &'a [RawTag],
-    tail: &'a [RawTag],
+    tail: Vec<RawTag>,
 }
 
 /// The [`Own`] data of every entity that carries any.
-fn own_data(d: &Drawing) -> XdataOf<'_> {
+fn own_data<'a>(d: &'a Drawing, f: &Foreign) -> XdataOf<'a> {
+    // Each kept sun's owner (group 330).
+    let suns: HashMap<Handle, Handle> = f
+        .objects
+        .iter()
+        .filter(|o| o.kind.eq_ignore_ascii_case("SUN"))
+        .filter_map(|o| {
+            let t: Vec<Tag> = o.tags.iter().take_while(|t| t.code < 1000).map(tag).collect();
+            Some((o.handle, head(&t).owner.and_then(|w| handle(&w))?))
+        })
+        .collect();
     all_entities(d)
         .filter_map(|e| {
-            let tail: &[RawTag] = match &e.kind {
-                EntityKind::Viewport(v) => &v.extra,
-                _ => &[],
+            let tail: Vec<RawTag> = match &e.kind {
+                // A sun has one hard owner: a copy of its viewport names none (361 null).
+                EntityKind::Viewport(v) => v
+                    .extra
+                    .iter()
+                    .map(|t| {
+                        let anothers = t.code == 361 && handle(&t.value).and_then(|h| suns.get(&h)) != Some(&e.handle);
+                        if anothers { RawTag { code: t.code, value: "0".into() } } else { t.clone() }
+                    })
+                    .collect(),
+                _ => Vec::new(),
             };
             (!e.common.xdata.is_empty() || !tail.is_empty()).then_some((e.handle, Own { xdata: &e.common.xdata, tail }))
         })
@@ -2691,7 +2709,7 @@ pub(crate) fn finish(tags: &mut Vec<Tag>, d: &Drawing, reactors: &HashMap<Handle
     let patched = crate::dxf_write::page_setups_foreign(d);
     let f = patched.as_ref().unwrap_or(d.foreign.as_ref());
     let unknown = unknown_handles(d);
-    let xd = own_data(d);
+    let xd = own_data(d, f);
     // First, as everything below matches by handle: written records get the file's handles back.
     let (reactors, given_back) = give_back_handles(tags, d, f, &renames, &unknown, reactors);
     if f.is_empty() && unknown.is_empty() && xd.is_empty() {
