@@ -163,9 +163,7 @@ fn textedit_marks_a_justified_text_baseline_for_recompute() {
     let text = "0\nSECTION\n2\nENTITIES\n0\nTEXT\n5\n10\n8\n0\n10\n7\n20\n0\n40\n2.5\n1\nAB\n7\nSTANDARD\n72\n1\n11\n10\n21\n0\n0\nENDSEC\n0\nEOF\n";
     let mut s = Session::empty();
     s.open_drawing(cadcraft_io::read_dxf(text.as_bytes()).unwrap(), "t.dxf", None);
-    s.cmdline("TEXTEDIT").unwrap();
-    s.cmdline("8,0").unwrap();
-    s.cmdline("LONGERVALUE").unwrap();
+    s.execute("textedit", &json!({"handle":"10","text":"LONGERVALUE"})).unwrap();
     let t = s.doc().unwrap().model.iter().find_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t) } else { None }).expect("the TEXT");
     assert_eq!(t.value, "LONGERVALUE");
     assert_eq!(t.insert.xy(), t.align_pt.expect("alignment point").xy(), "edited text marks its baseline");
