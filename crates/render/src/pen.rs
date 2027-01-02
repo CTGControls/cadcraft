@@ -62,7 +62,7 @@ pub const WIDE_MM: f32 = 0.25;
 const MAX_PEN_LINEWEIGHT_MM: f64 = 655.35;
 
 /// The widest lineweight (mm) anything in `d` or `table` can plot with, bounded by the
-/// lineweight representation ([`MAX_PEN_LINEWEIGHT_MM`]). Entities, attributes, layers, the lineweights
+/// lineweight representation (`MAX_PEN_LINEWEIGHT_MM`, 655.35 mm). Entities, attributes, layers, the lineweights
 /// layout viewports set for layers, styles and `LWDEFAULT` are all scanned, so the margin a window
 /// plot or a viewport keeps follows the drawing's own lineweights rather than one fixed width;
 /// pen-style fills use this full width even though PDF strokes are clamped separately.
