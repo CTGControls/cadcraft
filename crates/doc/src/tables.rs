@@ -650,6 +650,7 @@ impl DimStyle {
         }
     }
 
+    /// Text on the centre gives no direction: the arrow stays where it was.
     fn follow_radius_text(d: &mut crate::Dimension) {
         let center = d.defpt.xy();
         let radius = center.dist(d.p15.xy());
