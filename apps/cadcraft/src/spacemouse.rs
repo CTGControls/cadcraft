@@ -37,6 +37,10 @@ struct Shared {
     /// The user's setting, from the last poll. Off until then, so nothing is scanned before it is known.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     enabled: bool,
+    /// Set by a poll that saw the setting change, even if it is back at the old value by the time the
+    /// device thread looks. The thread takes it to end its wait and to begin a new search.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    restart: bool,
 }
 
 pub struct SpaceMouse {
@@ -80,7 +84,10 @@ impl SpaceMouse {
         let Ok(mut shared) = self.shared.lock() else { return };
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
-            shared.enabled = app.spacemouse.settings.enabled;
+            if shared.enabled != app.spacemouse.settings.enabled {
+                shared.enabled = app.spacemouse.settings.enabled;
+                shared.restart = true;
+            }
         }
         if std::mem::take(&mut app.spacemouse.calibrate_requested) {
             shared.recalibrate = true;
@@ -192,26 +199,27 @@ fn set_status(shared: &Mutex<Shared>, ctx: &egui::Context, status: Status, devic
     ctx.request_repaint();
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-fn is_enabled(shared: &Mutex<Shared>) -> bool {
-    shared.lock().is_ok_and(|state| state.enabled)
-}
-
-/// Waits before the next look: two seconds, or less if the app quits or the setting is off.
+/// Waits before the next look: two seconds, or less if the app quits or the setting changes in
+/// either direction (a poll leaves `restart` set, even if the setting changed twice meanwhile).
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn retry(shared: &Mutex<Shared>, stop: &AtomicBool) {
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(50));
-        if stop.load(Ordering::Relaxed) || !is_enabled(shared) {
+        if stop.load(Ordering::Relaxed) || !shared.lock().is_ok_and(|state| !state.restart) {
             break;
         }
     }
 }
 
-/// Whether to scan for a device now: never while the setting is off, and at once when it is back on.
+/// Whether to scan for a device now: never while the setting is off, and at once when it has been
+/// turned back on, even if it was off only between two looks of the thread.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn scan_due(search: &mut search::Search, shared: &Mutex<Shared>, ctx: &egui::Context, now: Instant, nodes: impl FnOnce() -> search::Nodes) -> bool {
-    if is_enabled(shared) {
+    let (enabled, restart) = shared.lock().map(|mut state| (state.enabled, std::mem::take(&mut state.restart))).unwrap_or_default();
+    if enabled {
+        if restart {
+            *search = search::Search::default();
+        }
         return search.due(now, nodes());
     }
     *search = search::Search::default();
@@ -388,6 +396,31 @@ mod tests {
         assert_eq!(scans(true), (false, true), "not again right away");
         assert_eq!(scans(false), (false, false), "the devices are not even listed");
         assert_eq!(scans(true), (true, true));
+    }
+
+    #[test]
+    fn a_setting_turned_off_and_on_between_two_looks_starts_a_new_search() {
+        let mut app = CadApp::new(Session::empty(), Services::default());
+        let ctx = egui::Context::default();
+        let start = Instant::now();
+        let mut mouse = SpaceMouse { shared: Arc::default(), stop: Arc::default(), last_frame: start, moving: false };
+        let mut search = search::Search::default();
+        app.spacemouse.settings.enabled = true;
+        mouse.poll_at(&mut app, &ctx, start);
+        // A list that never changes: the search settles and stops asking.
+        let mut scans = 0;
+        for second in 0..600 {
+            scans += usize::from(scan_due(&mut search, &mouse.shared, &ctx, start + Duration::from_secs(second), || Some(Default::default())));
+        }
+        assert!(scans > 0);
+        let later = start + Duration::from_secs(600);
+        assert!(!scan_due(&mut search, &mouse.shared, &ctx, later, || Some(Default::default())), "settled");
+        // The thread does not look while the setting goes off and on again.
+        for enabled in [false, true] {
+            app.spacemouse.settings.enabled = enabled;
+            mouse.poll_at(&mut app, &ctx, later);
+        }
+        assert!(scan_due(&mut search, &mouse.shared, &ctx, later, || Some(Default::default())), "turning it on scans at once");
     }
 
     fn connected_with_buttons(held: u32, pressed: u32) -> Mutex<Shared> {
