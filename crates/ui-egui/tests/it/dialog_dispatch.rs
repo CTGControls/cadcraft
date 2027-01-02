@@ -171,23 +171,28 @@ fn print_opens_the_plot_dialog_but_json_plot_never_does() {
 #[test]
 fn typed_save_commands_and_their_aliases_open_the_save_dialog() {
     let (mut app, picks) = app();
-    for c in ["QSAVE", "SAVEAS", "SAVE", "save"] {
+    for c in ["QSAVE", "SAVE", "save"] {
         let before = picks.get();
         assert_eq!(app.cmdline(c), None, "{c} typed is not refused");
-        assert_eq!(picks.get(), before + 1, "{c} typed on an unnamed drawing opens the Save dialog");
+        assert_eq!(picks.get(), before + 1, "{c} typed on an unnamed drawing opens the Save picker");
     }
+    assert_eq!(app.cmdline("SAVEAS"), None);
+    assert_eq!(app.ui.dialog.as_deref(), Some("saveas"), "SAVEAS opens its dialog first");
     assert!(app.run("save", json!({})).is_err(), "the JSON form still never opens a picker");
-    assert_eq!(picks.get(), 4);
+    app.cmdline("save {}");
+    assert_eq!(picks.get(), 3);
 }
 
 #[test]
 fn prefixed_typed_save_opens_the_save_dialog() {
     let (mut app, picks) = app();
-    for c in ["_SAVE", ".SAVE", "_.qsave", "_SAVEAS"] {
+    for c in ["_SAVE", ".SAVE", "_.qsave"] {
         let before = picks.get();
         assert_eq!(app.cmdline(c), None, "{c} typed is not refused");
-        assert_eq!(picks.get(), before + 1, "{c} typed on an unnamed drawing opens the Save dialog");
+        assert_eq!(picks.get(), before + 1, "{c} typed on an unnamed drawing opens the Save picker");
     }
+    assert_eq!(app.cmdline("_SAVEAS"), None);
+    assert_eq!(app.ui.dialog.as_deref(), Some("saveas"), "_SAVEAS opens the Save As dialog");
 }
 
 #[test]

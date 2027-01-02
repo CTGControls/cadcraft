@@ -195,19 +195,19 @@ fn a_user_alias_that_redefines_qc_runs_its_file_command() {
     // Built in, QC is QuickCalc.
     let mut a = counting();
     assert_eq!(a.cmdline("QC"), None);
-    assert!(a.ui.docking.layout.contains(&Panel::QuickCalc), "built-in QC opens QuickCalc");
+    assert!(a.ui.docking.layout().contains(&Panel::QuickCalc), "built-in QC opens QuickCalc");
     assert_eq!(picks.get(), 0);
 
     a.run("aliasedit", json!({ "set": { "qc": "qsave" } })).unwrap();
     let mut b = counting();
     assert_eq!(b.cmdline("QC"), None, "QC as QSAVE is not refused");
     assert_eq!(picks.get(), 1, "QC redefined as QSAVE opens the Save dialog on an unnamed drawing");
-    assert!(!b.ui.docking.layout.contains(&Panel::QuickCalc), "and not QuickCalc");
+    assert!(!b.ui.docking.layout().contains(&Panel::QuickCalc), "and not QuickCalc");
     assert_eq!(b.session.last_command.as_deref(), Some("qsave"));
 
     a.run("aliasedit", json!({ "clear": true })).unwrap();
     let mut c = counting();
     assert_eq!(c.cmdline("QC"), None);
-    assert!(c.ui.docking.layout.contains(&Panel::QuickCalc), "cleared, QC is QuickCalc again");
+    assert!(c.ui.docking.layout().contains(&Panel::QuickCalc), "cleared, QC is QuickCalc again");
     assert_eq!(picks.get(), 1);
 }
