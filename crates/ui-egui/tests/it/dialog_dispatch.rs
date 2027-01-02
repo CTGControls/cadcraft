@@ -192,13 +192,22 @@ fn prefixed_typed_save_opens_the_save_dialog() {
 
 #[test]
 fn enter_after_a_typed_save_repeats_the_save() {
-    let (mut app, _) = app();
+    let (mut app, picks) = app();
     app.cmdline("CIRCLE 0,0 5");
     assert_eq!(app.session.last_command.as_deref(), Some("circle"));
-    app.cmdline("SAVE");
-    assert_eq!(app.session.last_command.as_deref(), Some("qsave"), "the picker's save is the command Enter repeats");
+    // The picker cancels; Enter, or Space (which trims to empty), on the empty command line asks again.
+    for c in ["SAVE", "OPEN"] {
+        app.cmdline(c);
+        for again in ["", " "] {
+            let before = picks.get();
+            assert_eq!(app.cmdline(again), None, "repeating {c} is not refused");
+            assert_eq!(picks.get(), before + 1, "repeating {c} opens its picker again");
+        }
+    }
     app.cmdline("SAVEAS");
-    assert_eq!(app.session.last_command.as_deref(), Some("saveas"));
+    app.ui.dialog = None;
+    assert_eq!(app.cmdline(""), None, "repeating SAVEAS is not refused");
+    assert_eq!(app.ui.dialog.as_deref(), Some("saveas"), "repeating SAVEAS opens its dialog again");
 }
 
 #[test]

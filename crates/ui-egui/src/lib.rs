@@ -992,7 +992,8 @@ impl CadApp {
     /// The command to repeat when repeating it opens a window or a file dialog again rather than
     /// asking at the command line: the array, Paste Special, Layer Walk and Adjust Image windows, and
     /// a drawing file picked for INSERT (its menu item) or XATTACH, which would ask for a block or file name
-    /// to type. A routine of the drawing opens none.
+    /// to type. OPEN, SAVEAS and QSAVE repeat as typed: they ask where, and QSAVE asks before a save that
+    /// loses content. A routine of the drawing opens none.
     pub(crate) fn repeat_with_window(&self) -> Option<&str> {
         if self.session.repeat_routine().is_some() {
             return None;
@@ -1005,7 +1006,7 @@ impl CadApp {
             || name == paste_special::COMMAND
             || name == laywalkdlg::DIALOG
             || (name == "imageadjust" && imagedlg::owns_repeat(self));
-        (window || name == "xattach").then_some(name)
+        (window || matches!(name, "xattach" | "open" | "saveas" | "qsave")).then_some(name)
     }
 
     /// Submit a line of command-line text. A refused line is echoed to the history; the error is
@@ -1023,7 +1024,8 @@ impl CadApp {
         // one (Esc and `-IMAGEADJUST` arriving in the same frame): the new command has no window.
         imagedlg::resume(self);
         // Repeating the last command (empty line + Enter, or Space, which trims to empty) opens the
-        // window of a command that has one (ARRAYRECT, ARRAYPOLAR, IMAGEADJUST, PASTESPEC); every other empty submit keeps
+        // window of a command that has one (ARRAYRECT, ARRAYPOLAR, IMAGEADJUST, PASTESPEC) and asks for a file again
+        // after OPEN, SAVEAS or QSAVE; every other empty submit keeps
         // the engine's Enter repeat, so the Paste Table payload restore is untouched.
         if text.trim().is_empty()
             && !self.session.prompting()
