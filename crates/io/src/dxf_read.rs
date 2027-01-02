@@ -260,46 +260,17 @@ pub(super) fn read_with_origin(bytes: &[u8], from_dwg: bool, control: &ReadContr
 
 /// A DXF's group codes, and whether the file ended inside a group code / value pair. Such a file
 /// (a save interrupted, a copy cut short) ends with a code that no value follows; the pairs
-/// before the cut are complete, so the dangling code is dropped and they read (#3017). Binary DXF
-/// is left to fail as it did: a cut there can fall inside a value, and nothing says where the
-/// last complete pair ended.
+/// before the cut are complete, so they read (#3017). Only that failure is recovered from: a line
+/// that is no group code stays an error. Binary DXF is left to fail as it did (the recovering
+/// parse reads it as [`craft_dxf::parse`] does): a cut there can fall inside a value, and nothing
+/// says where the last complete pair ended.
 fn parse_tags(bytes: &[u8]) -> Result<(Vec<Tag>, bool)> {
+    let failed = |e: craft_dxf::DxfError| IoError::Format(e.to_string());
     match craft_dxf::parse(bytes) {
         Ok(tags) => Ok((tags, false)),
-        Err(craft_dxf::DxfError::Eof) if !craft_dxf::is_binary(bytes) => {
-            let cut = before_last_line(bytes);
-            let refused = || IoError::Format("unexpected end of file".into());
-            let tags = craft_dxf::parse(cut).map_err(|_| refused())?;
-            Ok((tags, true))
-        }
-        Err(e) => Err(IoError::Format(e.to_string())),
+        Err(craft_dxf::DxfError::Eof) => craft_dxf::parse_recovering(bytes).map(|(tags, _)| (tags, true)).map_err(failed),
+        Err(e) => Err(failed(e)),
     }
-}
-
-/// The bytes before the last line: LF, CRLF and a lone CR all end a line, no line follows a
-/// final terminator, as [`craft_dxf`] splits them. The dangling code of a cut file is that line.
-fn before_last_line(b: &[u8]) -> &[u8] {
-    let mut after_run = 0;
-    let mut after_prev = 0;
-    let mut i = 0;
-    while i < b.len() {
-        // A CR with an LF after it is one terminator; every other CR or LF is one of its own.
-        let j = match b[i] {
-            b'\r' if b.get(i + 1) == Some(&b'\n') => i + 2,
-            b'\r' | b'\n' => i + 1,
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        after_prev = after_run;
-        after_run = j;
-        i = j;
-    }
-    // Bytes after the final terminator make the last line; ending with one, the last line is the
-    // one before it that the terminator closes.
-    let start = if after_run < b.len() { after_run } else { after_prev };
-    &b[..start]
 }
 
 /// A block definition read from BLOCKS: name, base point, description, entities (owner, paper
