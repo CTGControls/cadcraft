@@ -1031,10 +1031,13 @@ impl CadApp {
             // interface's own commands answer to it too (CLOSE asks about unsaved changes).
             // `_` marks the English name and `.` the built-in command, as in the engine; `-` stays, as
             // it asks for the command-line form. `_ui.name` stays as typed: it asks for the drawing's
-            // routine of that name, not the app's command.
+            // routine of that name, not the app's command. With more on the line the word stays as
+            // typed too, so the engine runs the command with those inputs instead of a dialog that
+            // would drop them.
+            let alone = text.split_whitespace().nth(1).is_none();
             let command = match first.trim_start_matches(['_', '.']) {
-                bare if bare.to_ascii_lowercase().starts_with("ui.") => first,
-                bare => bare,
+                bare if alone && !bare.to_ascii_lowercase().starts_with("ui.") => bare,
+                _ => first,
             };
             let name = cadcraft_engine::keyboard::latin_keys(command)
                 .filter(|_| !self.session.greek_word_is_a_command(command))
@@ -1052,7 +1055,6 @@ impl CadApp {
             // A user alias typed alone routes as its command does: an alias of HATCH opens the Hatch
             // dialog, typed as is or with the Greek layout active. With more on the line
             // (`KR P ANSI31`) it goes to the engine, which runs the command with those inputs.
-            let alone = text.split_whitespace().nth(1).is_none();
             let name = if alone {
                 cadcraft_engine::cmd::file::user_alias_command(first)
                     .or_else(|| cadcraft_engine::cmd::file::user_alias_command(&name))

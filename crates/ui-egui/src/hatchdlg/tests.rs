@@ -380,6 +380,18 @@ fn a_lone_user_alias_of_hatch_opens_the_dialog() {
     app.session.execute("aliasedit", &json!({ "remove": ["kr", "gra"] })).unwrap();
 }
 
+/// A `_` or `.` prefix does not send a line with inputs to the dialog, which would drop them.
+#[test]
+fn a_prefixed_hatch_with_inputs_runs_in_the_engine() {
+    let (mut app, _) = app_with_rect();
+    for typed in ["_hatch p ansi31", "_.HATCH P ANSI31"] {
+        assert_eq!(app.cmdline(typed), None, "{typed}");
+        assert_eq!(app.ui.dialog, None, "{typed}");
+        assert!(app.session.running.is_some(), "{typed}");
+        app.session.cancel();
+    }
+}
+
 #[test]
 fn typed_and_menu_hatch_open_the_dialog_but_dash_and_json_do_not() {
     let (mut app, _) = app_with_rect();
