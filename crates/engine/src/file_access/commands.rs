@@ -270,6 +270,7 @@ pub const NO_FILES: &[&str] = &[
     "roomtag",
     "attdef",
     "attedit",
+    "ddatte",
     "-attedit",
     "base",
     "blocks.dynamic",
