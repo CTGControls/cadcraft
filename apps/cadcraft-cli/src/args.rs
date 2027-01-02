@@ -106,8 +106,9 @@ pub(crate) struct ConvertArgs {
     pub(crate) output: PathBuf,
     #[command(flatten)]
     pub(crate) framing: FramingArgs,
-    /// SVG page background: white (default) or transparent; only the page background changes,
-    /// so opaque entities such as WIPEOUT still paint as before
+    /// Image background. SVG: white (default) or transparent; only the page background changes,
+    /// so opaque entities such as WIPEOUT still paint as before. PNG and JPG: white (default: the
+    /// dark canvas)
     #[arg(long, value_name = "white|transparent", value_enum, ignore_case = true)]
     pub(crate) background: Option<Background>,
     /// Allow an output that is an input file, replacing the original
@@ -181,20 +182,34 @@ pub(crate) enum ViewMode {
 }
 
 /// `--background`: the page background of an SVG output (opaque entities such as WIPEOUT still
-/// paint as before).
+/// paint as before), or what a PNG or JPG output draws on.
 #[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
 pub(crate) enum Background {
-    /// Keep the white page rectangle (default)
+    /// A white page (the default for SVG)
     White,
-    /// Omit the white page rectangle
+    /// No page (SVG only)
     Transparent,
 }
 
 impl Background {
-    pub(crate) fn svg(self) -> cadcraft_io::svg::SvgBackground {
-        match self {
-            Self::White => cadcraft_io::svg::SvgBackground::White,
-            Self::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
+    /// The options of an image written with `background`: without one, an SVG has a white page and
+    /// a PNG or JPG the dark canvas.
+    pub(crate) fn image_options(background: Option<Self>) -> cadcraft_io::ImageOptions {
+        let mut options = cadcraft_io::ImageOptions::default();
+        match background {
+            None => {}
+            Some(Self::White) => options.raster_background = Some(cadcraft_engine::render_look::WHITE),
+            Some(Self::Transparent) => options.svg.svg.background = cadcraft_io::svg::SvgBackground::Transparent,
+        }
+        options
+    }
+
+    /// Whether a file of `format` can have this background.
+    fn applies_to(self, format: Option<Format>) -> bool {
+        match format {
+            Some(Format::Svg) => true,
+            Some(Format::Png | Format::Jpg) => self == Self::White,
+            _ => false,
         }
     }
 }
@@ -289,8 +304,9 @@ pub(crate) struct RunArgs {
     pub(crate) export: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) framing: FramingArgs,
-    /// SVG page background: white (default) or transparent; only the page background changes,
-    /// so opaque entities such as WIPEOUT still paint as before
+    /// Image background. SVG: white (default) or transparent; only the page background changes,
+    /// so opaque entities such as WIPEOUT still paint as before. PNG and JPG: white (default: the
+    /// dark canvas)
     #[arg(long, value_name = "white|transparent", value_enum, ignore_case = true)]
     pub(crate) background: Option<Background>,
     /// Allow an output that is an input file, replacing the original
@@ -518,11 +534,14 @@ enum UsageError {
     /// The framing flags choose what an image shows; a drawing file has nothing to frame.
     #[error("{flag} only applies to image output (png, jpg, svg, pdf), not `{}`", .out.display())]
     FramingNeedsImage { flag: &'static str, out: PathBuf },
-    /// `--background` only changes SVG output.
-    #[error("--background only applies to SVG output, not `{}`", .out.display())]
-    BackgroundNeedsSvg { out: PathBuf },
-    /// `--background` needs an output file, and `run` writes SVG with `--export` or `--save`.
-    #[error("--background needs an SVG output file; pass --export OUT.svg")]
+    /// `--background` only changes SVG, PNG and JPG output.
+    #[error("--background only applies to SVG, PNG and JPG output, not `{}`", .out.display())]
+    BackgroundNeedsImage { out: PathBuf },
+    /// A PNG or JPG is written without transparency.
+    #[error("--background transparent only applies to SVG output, not `{}`; PNG and JPG take white", .out.display())]
+    TransparentNeedsSvg { out: PathBuf },
+    /// `--background` needs an output file, and `run` writes images with `--export` or `--save`.
+    #[error("--background needs an SVG, PNG or JPG output file; pass --export OUT.svg")]
     BackgroundNeedsOutput,
     /// The output is one of the input files, so writing it would replace the original.
     #[error("{} is an input file, so the result would replace the original: choose another output, or pass --in-place to overwrite it", .0.display())]
@@ -545,7 +564,8 @@ impl UsageError {
     fn into_clap(self, cmd: &mut clap::Command) -> clap::Error {
         let kind = match self {
             Self::FramingNeedsImage { .. }
-            | Self::BackgroundNeedsSvg { .. }
+            | Self::BackgroundNeedsImage { .. }
+            | Self::TransparentNeedsSvg { .. }
             | Self::BackgroundNeedsOutput
             | Self::OutIsInput(_)
             | Self::OutIsCommands(_)
@@ -627,23 +647,20 @@ fn framing_error(cli: &Cli) -> Option<UsageError> {
     (!cadcraft_io::is_image(out)).then(|| UsageError::FramingNeedsImage { flag, out: out.to_path_buf() })
 }
 
-/// `--background` given where no SVG file is written.
+/// `--background` given where no file written can have it, or `transparent` where a PNG or JPG is
+/// written. Another output beside an image that takes the background is fine.
 fn background_error(cli: &Cli) -> Option<UsageError> {
-    match &cli.command {
-        Command::Convert(c) if c.background.is_some() => {
-            (Format::from_path(&c.output) != Some(Format::Svg)).then(|| UsageError::BackgroundNeedsSvg { out: c.output.clone() })
-        }
-        Command::Run(r) if r.background.is_some() => {
-            let outs: Vec<&PathBuf> = r.save.iter().chain(r.export.iter()).collect();
-            if outs.is_empty() {
-                Some(UsageError::BackgroundNeedsOutput)
-            } else if !outs.iter().any(|p| Format::from_path(p) == Some(Format::Svg)) {
-                Some(UsageError::BackgroundNeedsSvg { out: outs[0].to_path_buf() })
-            } else {
-                None
-            }
-        }
-        _ => None,
+    let (background, outs): (Background, Vec<&PathBuf>) = match &cli.command {
+        Command::Convert(c) => (c.background?, vec![&c.output]),
+        Command::Run(r) => (r.background?, r.save.iter().chain(r.export.iter()).collect()),
+        _ => return None,
+    };
+    let Some(first) = outs.first() else { return Some(UsageError::BackgroundNeedsOutput) };
+    let raster = outs.iter().find(|p| matches!(Format::from_path(p), Some(Format::Png | Format::Jpg)));
+    match raster {
+        Some(out) if background == Background::Transparent => Some(UsageError::TransparentNeedsSvg { out: out.to_path_buf() }),
+        _ if outs.iter().any(|p| background.applies_to(Format::from_path(p))) => None,
+        _ => Some(UsageError::BackgroundNeedsImage { out: first.to_path_buf() }),
     }
 }
 
@@ -1003,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn background_option_applies_to_svg_output_only() {
+    fn background_option_applies_to_outputs_that_can_have_it() {
         let svg_bg = |sub: &str, extra: &[&str]| -> Result<Option<Background>, clap::Error> {
             let args: Vec<&str> = match sub {
                 "convert" => ["convert", "a.dxf", "b.svg"].into_iter().chain(extra.iter().copied()).collect(),
@@ -1028,7 +1045,10 @@ mod tests {
         assert!(e.to_string().contains("SVG output") && e.to_string().contains("b.png"), "{e}");
         assert_eq!(kind("run", &["--background", "transparent"]), ErrorKind::ArgumentConflict, "needs an output");
         assert_eq!(kind("run", &["--export", "x.png", "--background", "transparent"]), ErrorKind::ArgumentConflict);
-        // A non-SVG output beside an SVG one is allowed: the option applies to the SVG file.
+        assert_eq!(svg_bg("run", &["--export", "x.jpg", "--background", "white"]).unwrap(), Some(Background::White));
+        assert_eq!(kind("run", &["--export", "x.pdf", "--background", "white"]), ErrorKind::ArgumentConflict);
+        assert_eq!(kind("run", &["--save", "x.png", "--export", "x.svg", "--background", "transparent"]), ErrorKind::ArgumentConflict);
+        // A drawing file beside an SVG one is allowed: the option applies to the SVG file.
         assert_eq!(svg_bg("run", &["--save", "x.dxf", "--export", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
     }
 

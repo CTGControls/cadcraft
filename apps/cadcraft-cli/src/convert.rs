@@ -24,6 +24,5 @@ pub(crate) fn convert(a: &ConvertArgs, io: &mut Streams) -> Result {
         }
     }
     let window = export_window(&s, framing, None)?;
-    let background = a.background.map(Background::svg).unwrap_or_default();
-    export_framed(&s, &a.output, window, background, io)
+    export_framed(&s, &a.output, window, Background::image_options(a.background), io)
 }

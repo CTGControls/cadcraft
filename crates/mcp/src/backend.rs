@@ -583,7 +583,7 @@ const HEADLESS_METHODS: &[(&str, &str, &str)] = &[
     ),
     ("ui.render", "{path?, width?, height?, fit?, window?, background?, plot_style?}", "Render the drawing; replies pngBase64."),
     ("app.open", "{path}", "Open a drawing."),
-    ("app.save", "{path?}", "Save the drawing (Save As with a path)."),
+    ("app.save", "{path?, background?}", "Save the drawing (Save As with a path)."),
     ("control.methods", "", "This list."),
     ("ping", "", "Replies \"pong\"."),
 ];

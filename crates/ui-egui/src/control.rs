@@ -245,7 +245,7 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("ui.screenshot", "{path?}", "PNG of the window (needs a presented frame)."),
     ("ui.render", "{path?, width?, height?, fit?, window?, background?, plot_style?}", "Headless render of the drawing; replies pngBase64."),
     ("app.open", "{path}", "Open a drawing."),
-    ("app.save", "{path?}", "Save the drawing (Save As with a path)."),
+    ("app.save", "{path?, background?}", "Save the drawing (Save As with a path)."),
     ("app.quit", "", "Quit without the unsaved-changes prompt."),
     ("control.methods", "", "This list."),
     ("ping", "", "Replies \"pong\"."),

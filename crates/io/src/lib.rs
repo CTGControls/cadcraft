@@ -276,13 +276,27 @@ pub fn write_framed_noted_with_layers(
     window: Option<Bounds2>,
     options: svg::SvgLayerOptions,
 ) -> Result<(Vec<u8>, Vec<String>)> {
+    write_image_noted(d, name, window, ImageOptions { svg: options, raster_background: None })
+}
+
+/// How an image is written, for [`write_image_noted`]: each format takes its own part.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImageOptions {
+    pub svg: svg::SvgLayerOptions,
+    /// What a PNG or JPEG draws on; `None` is the dark canvas. Colour 7 is black on a light one.
+    pub raster_background: Option<cadcraft_color::Rgb>,
+}
+
+/// Like [`write_framed_noted`], with the options of an SVG, PNG or JPEG output. Other formats
+/// ignore them.
+pub fn write_image_noted(d: &Drawing, name: impl AsRef<Path>, window: Option<Bounds2>, options: ImageOptions) -> Result<(Vec<u8>, Vec<String>)> {
     let name = name.as_ref();
     // A drawing template (.dwt) is DWG content.
     let format = Format::from_path(name);
     if format == Some(Format::Dwt) {
         let mut dwg = name.as_os_str().to_owned();
         dwg.push(".dwg");
-        return write_framed_noted_with_layers(d, PathBuf::from(dwg), None, options);
+        return write_image_noted(d, PathBuf::from(dwg), None, options);
     }
     if let Some(w) = &window
         && is_image(name)
@@ -293,9 +307,9 @@ pub fn write_framed_noted_with_layers(
     let (bytes, loss) = match format {
         Some(Format::Dxf | Format::Dwg) => (write_with(d, name, &SaveOptions::default())?, PlotLoss::default()),
         Some(Format::Svg) => {
-            let output = match options.svg.true_size {
-                Some(mm) => svg::render_true_size(d, &Space::Model, window, options, mm)?,
-                None => svg::render(d, &Space::Model, window, true, options.svg.background),
+            let output = match options.svg.svg.true_size {
+                Some(mm) => svg::render_true_size(d, &Space::Model, window, options.svg, mm)?,
+                None => svg::render(d, &Space::Model, window, true, options.svg.svg.background),
             };
             if !d.model.is_empty() && !output.has_geometry {
                 notes.push("SVG contains no drawing geometry. Check for hidden or unsupported entities in model space.".to_owned());
@@ -307,8 +321,8 @@ pub fn write_framed_noted_with_layers(
             }
             (output.svg.into_bytes(), output.loss)
         }
-        Some(Format::Png) => png_framed_noted(d, &Space::Model, 2400, 1600, window)?,
-        Some(Format::Jpg) => framed_noted(d, &Space::Model, (2400, 1600), window, cadcraft_render::raster::render_jpeg)?,
+        Some(Format::Png) => framed_noted(d, &Space::Model, (2400, 1600), window, options.raster_background, cadcraft_render::raster::render_png)?,
+        Some(Format::Jpg) => framed_noted(d, &Space::Model, (2400, 1600), window, options.raster_background, cadcraft_render::raster::render_jpeg)?,
         // An export is not a plot of the Model tab: it stays in plan, as the SVG and PNG
         // exports do, whatever twist the saved `*Active` tile holds.
         Some(Format::Pdf) => {
@@ -425,16 +439,25 @@ pub fn png_framed(d: &Drawing, space: &Space, width: u32, height: u32, window: O
 
 /// [`png_framed`], also returning what it left short of the drawing because of a render limit.
 pub fn png_framed_noted(d: &Drawing, space: &Space, width: u32, height: u32, window: Option<Bounds2>) -> Result<(Vec<u8>, PlotLoss)> {
-    framed_noted(d, space, (width, height), window, cadcraft_render::raster::render_png)
+    framed_noted(d, space, (width, height), window, None, cadcraft_render::raster::render_png)
 }
 
 type Encode = fn(&cadcraft_render::DisplayList, &cadcraft_render::raster::View, &cadcraft_render::raster::RasterOptions) -> Option<Vec<u8>>;
 
-/// [`png_framed_noted`] in the raster format `encode` writes.
-fn framed_noted(d: &Drawing, space: &Space, (width, height): (u32, u32), window: Option<Bounds2>, encode: Encode) -> Result<(Vec<u8>, PlotLoss)> {
+/// [`png_framed_noted`] on `background` (`None`: the dark canvas), in the raster format `encode` writes.
+fn framed_noted(
+    d: &Drawing,
+    space: &Space,
+    (width, height): (u32, u32),
+    window: Option<Bounds2>,
+    background: Option<cadcraft_color::Rgb>,
+    encode: Encode,
+) -> Result<(Vec<u8>, PlotLoss)> {
+    use cadcraft_render::raster::RasterOptions;
+    let options = RasterOptions { background: background.unwrap_or(RasterOptions::DARK_BACKGROUND), ..RasterOptions::default() };
     let list = cadcraft_render::build(d, space, &cadcraft_render::Options { transparency: true, ..cadcraft_render::Options::default() });
     let view = png_view(&list.bounds, width, height, window);
-    let image = encode(&list, &view, &cadcraft_render::raster::RasterOptions::default()).ok_or_else(|| IoError::Format("render failed".into()))?;
+    let image = encode(&list, &view, &options).ok_or_else(|| IoError::Format("render failed".into()))?;
     Ok((image, PlotLoss::of(&list)))
 }
 

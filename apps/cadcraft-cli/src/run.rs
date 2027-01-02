@@ -302,7 +302,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
     };
     let commands_path = a.commands.clone().unwrap_or_default();
     let framing = a.framing.framing();
-    let background = a.background.map(Background::svg).unwrap_or_default();
+    let image = Background::image_options(a.background);
     let (save, export_to) = (a.save.as_deref(), a.export.as_deref());
     let mut s = Session::empty();
     for d in &a.drawings {
@@ -444,7 +444,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
         io.errln(format_args!("{l}"));
     }
     if let Some(p) = save {
-        export(&s, p, background, io)?;
+        export(&s, p, image, io)?;
     }
     if let Some(p) = export_to {
         let window = if cadcraft_io::is_image(p) {
@@ -459,7 +459,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
         } else {
             None
         };
-        export_framed(&s, p, window, background, io)?;
+        export_framed(&s, p, window, image, io)?;
     }
     Ok(())
 }

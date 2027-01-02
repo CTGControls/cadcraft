@@ -54,8 +54,12 @@ fn install_io() {
                 cadcraft_engine::cmd::file::ImageBackground::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
                 cadcraft_engine::cmd::file::ImageBackground::White => cadcraft_io::svg::SvgBackground::White,
             };
-            cadcraft_io::write_framed_noted_with_svg(d, name, None, cadcraft_io::svg::SvgOptions { background, true_size: options.true_size })
-                .map_err(|e| e.to_string())
+            let svg = cadcraft_io::svg::SvgOptions { background, true_size: options.true_size };
+            let options = cadcraft_io::ImageOptions {
+                svg: cadcraft_io::svg::SvgLayerOptions { svg, layer_groups: false },
+                raster_background: options.raster_background,
+            };
+            cadcraft_io::write_image_noted(d, name, None, options).map_err(|e| e.to_string())
         },
         plot: |d, space, opts| cadcraft_io::plotter::plot_noted(d, space, opts).map_err(|e| e.to_string()),
     });
@@ -441,6 +445,49 @@ mod tests {
         let msg = String::from_utf8_lossy(&err);
         assert!(msg.contains("--background") && msg.contains("foo"), "{msg}");
         assert!(!dir.join("foo.svg").exists());
+    }
+
+    /// Guards #803: a PNG or JPG is drawn on the background asked for, from the `--background`
+    /// flag, a save and EXPORT, and a colour-7 line follows it: dark on white, light on the canvas.
+    /// Takes a few seconds: exported images are always 2400 x 1600.
+    #[test]
+    fn png_and_jpg_files_are_drawn_on_the_background_asked_for() {
+        let dir = scratch_dir("raster-bg");
+        let path = |n: &str| dir.join(n).to_string_lossy().replace('\\', "/");
+        let cli = |args: &[&str]| {
+            let mut err = Vec::new();
+            let code = run([&["run", "--cmd", r#"line {"points":[[0,0],[10,10]]}"#], args].concat(), &mut Vec::new(), &mut err);
+            (code, String::from_utf8_lossy(&err).into_owned())
+        };
+        // The brightness of the corner, and of the pixel that differs most from it.
+        let page_and_ink = |name: &str| {
+            let image = cadcraft_io::raster::decode(&std::fs::read(path(name)).unwrap()).unwrap();
+            let rgba = image.rgba();
+            let light = |c: &[u8]| c[..3].iter().map(|v| i32::from(*v)).sum::<i32>();
+            let page = light(&rgba[..4]);
+            (page, rgba.as_chunks::<4>().0.iter().map(|c| light(c)).max_by_key(|l| (l - page).abs()).unwrap())
+        };
+        let save = |cmd: &str, name: &str, bg: &str| format!(r#"{cmd} {{"path":"{}","background":"{bg}"}}"#, path(name));
+
+        assert_eq!(cli(&["--export", &path("canvas.png")]).0, 0);
+        assert_eq!(cli(&["--export", &path("flag.png"), "--background", "white"]).0, 0);
+        assert_eq!(cli(&["--cmd", &save("saveas", "save.jpg", "paper"), "--cmd", &save("export", "export.png", "white")]).0, 0);
+        let (canvas, canvas_ink) = page_and_ink("canvas.png");
+        assert!(canvas_ink > canvas, "the default stays a light line on the dark canvas");
+        for name in ["flag.png", "save.jpg", "export.png"] {
+            let (page, ink) = page_and_ink(name);
+            assert!(page > canvas && ink < page, "{name}: a dark line on a light page (page {page}, ink {ink}, canvas {canvas})");
+        }
+
+        // What a file can't have is refused, and nothing is written.
+        for (cmd, name, bg) in
+            [("saveas", "no.png", "transparent"), ("export", "no.jpg", "transparent"), ("saveas", "no.svg", "white"), ("export", "no.pdf", "white")]
+        {
+            let (code, err) = cli(&["--cmd", &save(cmd, name, bg)]);
+            assert!(code == 1 && err.contains("`background`"), "{cmd} {name}: {code} {err}");
+            assert!(!dir.join(name).exists(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

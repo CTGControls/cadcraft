@@ -195,8 +195,12 @@ pub fn install_io() {
                 cadcraft_engine::cmd::file::ImageBackground::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
                 cadcraft_engine::cmd::file::ImageBackground::White => cadcraft_io::svg::SvgBackground::White,
             };
-            cadcraft_io::write_framed_noted_with_svg(d, name, None, cadcraft_io::svg::SvgOptions { background, true_size: options.true_size })
-                .map_err(|e| e.to_string())
+            let svg = cadcraft_io::svg::SvgOptions { background, true_size: options.true_size };
+            let options = cadcraft_io::ImageOptions {
+                svg: cadcraft_io::svg::SvgLayerOptions { svg, layer_groups: false },
+                raster_background: options.raster_background,
+            };
+            cadcraft_io::write_image_noted(d, name, None, options).map_err(|e| e.to_string())
         },
         plot: |d, space, opts| cadcraft_io::plotter::plot_noted(d, space, opts).map_err(|e| e.to_string()),
     });

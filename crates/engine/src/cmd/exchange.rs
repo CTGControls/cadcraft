@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
-            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|jpg|pdf (default: the path's extension), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG only; page background only, opaque entities such as WIPEOUT still paint as before; default white), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm), layerGroups?: false (with trueSize only; the objects of each layer in one group named after it, as Inkscape layers, the layers in the order they are first drawn, so where objects of different layers overlap another one may be on top)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing}")
+            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|jpg|pdf (default: the path's extension), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG; page background only, opaque entities such as WIPEOUT still paint as before; default white) or dark|white|paper|#rrggbb (PNG and JPG; default dark), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm), layerGroups?: false (with trueSize only; the objects of each layer in one group named after it, as Inkscape layers, the layers in the order they are first drawn, so where objects of different layers overlap another one may be on top)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing}")
             .noundo(),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
@@ -137,14 +137,16 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     if opts.binary && format != "dxf" {
         return Err(bad("export", "`binary` applies to DXF files only"));
     }
-    let asked_background = p.get("background").filter(|v| !v.is_null());
+    let raster = matches!(format.as_str(), "png" | "jpg" | "jpeg");
+    let raster_background = if raster { super::file::raster_background("export", p)? } else { None };
+    let asked_background = p.get("background").filter(|v| !v.is_null() && !raster);
     let background = match asked_background {
         None => ImageBackground::White,
         Some(Value::String(s)) => ImageBackground::parse(s).ok_or_else(|| bad("export", "`background` must be white or transparent"))?,
         Some(_) => return Err(bad("export", "`background` must be white or transparent")),
     };
     if asked_background.is_some() && format != "svg" {
-        return Err(bad("export", "`background` applies to SVG files only"));
+        return Err(bad("export", "`background` applies to SVG, PNG and JPG files only"));
     }
     let true_size = match p.get("trueSize").filter(|v| !v.is_null()) {
         None => false,
@@ -178,7 +180,7 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let d: &Drawing = &d;
     let image = LayeredImageOptions {
-        image: ImageOptions { background, true_size: if true_size { Some(1.0 / units_per_mm(d)) } else { None } },
+        image: ImageOptions { background, raster_background, true_size: if true_size { Some(1.0 / units_per_mm(d)) } else { None } },
         layer_groups,
     };
     let (bytes, mut notes) = if opts.version.is_some() || opts.binary {

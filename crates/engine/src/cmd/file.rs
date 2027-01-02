@@ -7,6 +7,7 @@ mod template;
 
 use std::sync::OnceLock;
 
+use cadcraft_color::Rgb;
 use cadcraft_doc::read_control::{ReadControl, ReadStage};
 use cadcraft_doc::{Drawing, Format};
 pub use craft_dxf::Version;
@@ -89,10 +90,14 @@ impl ImageBackground {
     }
 }
 
-/// How an SVG export is written (`EXPORT`'s `background` and `trueSize` options).
+/// How an image is written: `EXPORT`'s `background` and `trueSize` options, and the `background` of a
+/// save to PNG or JPG.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ImageOptions {
+    /// An SVG's page background.
     pub background: ImageBackground,
+    /// What a PNG or JPG draws on; `None` is the dark canvas.
+    pub raster_background: Option<Rgb>,
     /// Millimetres per drawing unit for a picture at its true size; `None` for one to look at.
     pub true_size: Option<f64>,
 }
@@ -167,10 +172,10 @@ pub(crate) fn write_noted_layered(
 ) -> std::result::Result<(Vec<u8>, Vec<String>), String> {
     let (bytes, mut notes) = match (options.layer_groups, LAYERED_IO.get(), NOTED_IO.get()) {
         (true, Some(write), _) => write(d, name, options),
-        (true, None, _) => Err("the SVG options are not available in this build".into()),
+        (true, None, _) => Err("the image options are not available in this build".into()),
         (false, _, Some(n)) => (n.write)(d, name, options.image),
         (false, _, None) if options.image == ImageOptions::default() => (hooks.write)(d, name).map(|bytes| (bytes, Vec::new())),
-        (false, _, None) => Err("the SVG options are not available in this build".into()),
+        (false, _, None) => Err("the image options are not available in this build".into()),
     }?;
     notes.extend(drawing_support_note(d, name));
     Ok((bytes, notes))
@@ -483,10 +488,10 @@ fn is_dxf(path: &str) -> bool {
     Format::from_path(path) == Some(Format::Dxf)
 }
 
-/// `d` written to `path` with `opts`: an image, or a drawing file with no option set,
+/// `d` written to `path` with `opts`: an image (with `image`), or a drawing file with no option set,
 /// through [`IoHooks::write`] (with an image's notes, [`write_noted`]); a drawing file at a
 /// chosen version or as binary DXF through the [`write_as`] hook.
-fn write_bytes(d: &Drawing, cmd: &str, path: &str, opts: &SaveAs) -> Result<(Vec<u8>, Vec<String>)> {
+fn write_bytes(d: &Drawing, cmd: &str, path: &str, opts: &SaveAs, image: ImageOptions) -> Result<(Vec<u8>, Vec<String>)> {
     let hooks = io().ok_or_else(|| bad(cmd, "file formats are not available in this build"))?;
     if opts.binary && !is_dxf(path) {
         return Err(bad(cmd, "binary applies to DXF files only"));
@@ -495,7 +500,7 @@ fn write_bytes(d: &Drawing, cmd: &str, path: &str, opts: &SaveAs) -> Result<(Vec
     let d = copy.as_ref().unwrap_or(d);
     // An image has no version: `write_as` would write the same bytes without the notes.
     let r = if !is_drawing_file(path) || (opts.version.is_none() && !opts.binary) {
-        write_noted(hooks, d, path, ImageOptions::default())
+        write_noted(hooks, d, path, image)
     } else {
         let w = write_as().ok_or_else(|| bad(cmd, "saving at a chosen version or as binary DXF is not available in this build"))?;
         w(d, path, opts).map(|bytes| (bytes, drawing_support_note(d, path).into_iter().collect()))
@@ -593,12 +598,12 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo(),
         CommandSpec::new("close", "Close", run_close).menu(&["File", "Close"]).key("Cmd+W").params("{index?}").noundo(),
         CommandSpec::new("closeall", "Close All", run_closeall).menu(&["File", "Close All"]).enabled(always).noundo(),
-        CommandSpec::new("qsave", "Save", run_qsave_reporting).menu(&["File", "Save"]).key("Cmd+S").alias(&["save"]).params("{path?, overwrite?: bool}").noundo(),
+        CommandSpec::new("qsave", "Save", run_qsave_reporting).menu(&["File", "Save"]).key("Cmd+S").alias(&["save"]).params("{path?, overwrite?: bool, background?: dark|white|paper|#rrggbb (PNG and JPG only; default dark)}").noundo(),
         CommandSpec::new("saveas", "Save As...", run_saveas_reporting)
             .menu(&["File", "Save As..."])
             .key("Cmd+Shift+S")
             .params(
-                "{path, version?: 2000|2004|2007|2010|2013|2018, binary?: bool, portableFonts?: bool (Windows fonts for Linux ones, in this file), overwrite?: bool}",
+                "{path, version?: 2000|2004|2007|2010|2013|2018, binary?: bool, portableFonts?: bool (Windows fonts for Linux ones, in this file), overwrite?: bool, background?: dark|white|paper|#rrggbb (PNG and JPG only; default dark)}",
             )
             .noundo(),
         CommandSpec::new("document.switch", "Switch Drawing", run_switch).params("{index}").enabled(always).noundo(),
@@ -1040,9 +1045,9 @@ fn run_closeall(s: &mut Session, _p: &Value) -> Result<Value> {
     ok()
 }
 
-pub(crate) fn save_to(s: &mut Session, path: &str, overwrite: bool) -> Result<(usize, Vec<String>)> {
+pub(crate) fn save_to(s: &mut Session, path: &str, image: ImageOptions, overwrite: bool) -> Result<(usize, Vec<String>)> {
     let opts = SaveAs { binary: s.state()?.binary_dxf && is_dxf(path), ..SaveAs::default() };
-    save_as(s, "save", path, &opts, overwrite)
+    save_as(s, "save", path, &opts, image, overwrite)
 }
 
 /// `overwrite`: save over the drawing's own file although another program changed it.
@@ -1054,13 +1059,27 @@ fn overwrite_param(cmd: &str, p: &Value) -> Result<bool> {
     }
 }
 
-/// Refuse a `background` a save cannot honour: SAVEAS, QSAVE and `document.bytes` write an
-/// image's page background white, and only EXPORT chooses it. A JSON null counts as absent.
-fn refuse_background(cmd: &str, p: &Value) -> Result<()> {
+/// The `background` of a PNG or JPG written by a save or EXPORT: the values `render` takes
+/// ([`crate::render_look::background`]). Absent or a JSON null keeps the dark canvas.
+pub(super) fn raster_background(cmd: &str, p: &Value) -> Result<Option<Rgb>> {
     match p.get("background") {
-        None | Some(Value::Null) => Ok(()),
-        Some(_) => Err(bad(cmd, "`background` is not a save option; use EXPORT to write an SVG with a background")),
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .and_then(crate::render_look::background)
+            .map(Some)
+            .ok_or_else(|| bad(cmd, "the `background` of a PNG or JPG file must be dark (the default), white, paper or #rrggbb")),
     }
+}
+
+/// The `background` of a save to `path` (SAVEAS, QSAVE and `document.bytes`): a PNG or JPG takes
+/// one, and any other file refuses it rather than ignore it. A JSON null counts as absent.
+fn save_background(cmd: &str, path: &str, p: &Value) -> Result<ImageOptions> {
+    let raster = matches!(Format::from_path(path), Some(Format::Png | Format::Jpg));
+    if !raster && p.get("background").is_some_and(|v| !v.is_null()) {
+        return Err(bad(cmd, "`background` applies to PNG and JPG files only when saving; use EXPORT to write an SVG with a background"));
+    }
+    Ok(ImageOptions { raster_background: raster_background(cmd, p)?, ..ImageOptions::default() })
 }
 
 /// Whether `a` and `b` name the same file: the same text, or the same file once resolved
@@ -1139,8 +1158,8 @@ pub(super) fn check_save_refedit(state: &crate::DocState, writing_drawing: bool)
 
 /// Save to `path` with `opts`. A drawing file then keeps the version and binary choice: the
 /// version goes into the drawing's `$ACADVER`, so later saves (QSAVE) write it again. Also an
-/// image's notes ([`write_noted`]).
-fn save_as(s: &mut Session, cmd: &str, path: &str, opts: &SaveAs, overwrite: bool) -> Result<(usize, Vec<String>)> {
+/// image's notes ([`write_noted`]), which is written with `image`.
+fn save_as(s: &mut Session, cmd: &str, path: &str, opts: &SaveAs, image: ImageOptions, overwrite: bool) -> Result<(usize, Vec<String>)> {
     check_save_refedit(s.state()?, is_drawing_file(path)).map_err(|why| bad(cmd, why))?;
     check_disk(s, cmd, path, overwrite)?;
     // A saved drawing carries the folder's plot style tables its layouts use.
@@ -1154,9 +1173,9 @@ fn save_as(s: &mut Session, cmd: &str, path: &str, opts: &SaveAs, overwrite: boo
     refresh_output(s, path)?;
     let (bytes, notes) = if is_drawing_file(path) {
         let d = drawing_to_save(s)?;
-        write_bytes(&d, cmd, path, opts)?
+        write_bytes(&d, cmd, path, opts, image)?
     } else {
-        write_bytes(&s.state()?.shown_drawing(), cmd, path, opts)?
+        write_bytes(&s.state()?.shown_drawing(), cmd, path, opts, image)?
     };
     #[cfg(not(target_arch = "wasm32"))]
     let n = commit_save(s, path, &bytes, store)?;
@@ -1518,22 +1537,22 @@ fn saved(path: &str, bytes: usize) -> Value {
 }
 
 fn run_save(s: &mut Session, p: &Value) -> Result<Value> {
-    refuse_background("qsave", p)?;
     let path = match str_param(p, "path") {
         Some(p) => p.to_string(),
         None => s.state()?.path.clone().ok_or_else(|| bad("qsave", "drawing has no file name yet; use saveas {path}"))?,
     };
-    let (n, notes) = save_to(s, &path, overwrite_param("qsave", p)?)?;
+    let image = save_background("qsave", &path, p)?;
+    let (n, notes) = save_to(s, &path, image, overwrite_param("qsave", p)?)?;
     let mut r = saved(&path, n);
     report_notes(s, &mut r, notes);
     Ok(r)
 }
 
 fn run_saveas(s: &mut Session, p: &Value) -> Result<Value> {
-    refuse_background("saveas", p)?;
     let path = str_param(p, "path").ok_or_else(|| bad("saveas", "`path` is required"))?.to_string();
+    let image = save_background("saveas", &path, p)?;
     let opts = save_options("saveas", p)?;
-    let (n, notes) = save_as(s, "saveas", &path, &opts, overwrite_param("saveas", p)?)?;
+    let (n, notes) = save_as(s, "saveas", &path, &opts, image, overwrite_param("saveas", p)?)?;
     let mut r = saved(&path, n);
     report_notes(s, &mut r, notes);
     if is_drawing_file(&path) {
@@ -1591,12 +1610,12 @@ fn run_cycle(s: &mut Session, forward: bool) -> Result<Value> {
 }
 
 fn run_bytes(s: &mut Session, p: &Value) -> Result<Value> {
-    refuse_background("document.bytes", p)?;
     let fmt = str_param(p, "format").unwrap_or("dxf");
     let opts = save_options("document.bytes", p)?;
     let version = opts.version.unwrap_or_else(|| drawing_version(s, &format!("drawing.{fmt}")));
     let lost = host_dwg_lost(s, version);
     let name = format!("drawing.{fmt}");
+    let image = save_background("document.bytes", &name, p)?;
     // A drawing file is the drawing outside the Block Editor; an image is what is shown.
     // It records the tab shown, as a save does.
     // An edit still open in both copies is left out of it, as before; one closed in the editor
@@ -1611,7 +1630,7 @@ fn run_bytes(s: &mut Session, p: &Value) -> Result<Value> {
     let state = s.state()?;
     let d =
         if is_drawing_file(&name) { on_shown_tab(state).map_or_else(|| state.drawing().clone(), std::sync::Arc::new) } else { state.shown_drawing() };
-    let (bytes, notes) = write_bytes(&d, "document.bytes", &name, &opts)?;
+    let (bytes, notes) = write_bytes(&d, "document.bytes", &name, &opts, image)?;
     let mut r = json!({ "data": base64_encode(&bytes), "bytes": bytes.len() });
     report_notes(s, &mut r, notes);
     if drops_unknown(format!("drawing.{fmt}")) {
