@@ -102,11 +102,14 @@ fn centre_and_text_grips_together_do_not_depend_on_their_order() {
         let circle = s.execute("circle", &json!({"center": [0, 0], "radius": 10})).unwrap();
         s.execute("dimradius", &json!({"handle": circle["handle"], "at": [-18, 0]})).unwrap();
         let h = s.doc().unwrap().model.last().unwrap().handle;
+        // Text off the arrow's line, so that the drag changes its direction from the centre.
+        s.execute("properties.set", &json!({"handles": [h.hex()], "textPositionX": -18, "textPositionY": 6})).unwrap();
         let grips: Vec<_> = order.iter().map(|i| json!([h.hex(), i])).collect();
         s.execute("grip.stretch", &json!({"grips": grips, "delta": [8, 10]})).unwrap();
         last_dim(&s).0
     };
     let (a, b) = (run([2, 3]), run([3, 2]));
+    assert!(a.defpt.xy().near(Vec2::new(8.0, 10.0), 1e-9), "the centre went with its grip: {:?}", a.defpt);
     assert!(a.defpt.xy().near(b.defpt.xy(), 1e-9));
     assert!(a.text_mid.xy().near(b.text_mid.xy(), 1e-9));
     assert!(a.p15.xy().near(b.p15.xy(), 1e-9), "{:?} {:?}", a.p15, b.p15);

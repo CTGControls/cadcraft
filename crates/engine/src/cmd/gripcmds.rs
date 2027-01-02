@@ -283,7 +283,13 @@ fn follow_dimension_text(d: &Drawing, original: &EntityKind, edited: &mut Entity
         && dm.text_mid != old.text_mid
     {
         let st = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
+        // A dimension whose centre moved in the same edit keeps its link angles: a changed link would have the
+        // post-command pass put the centre back on its circle.
+        let links = (dm.defpt != old.defpt).then(|| dm.assoc.clone());
         st.follow_text(dm, d.header.f64("DIMSCALE", 1.0));
+        if let Some(links) = links {
+            dm.assoc = links;
+        }
     }
 }
 
