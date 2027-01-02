@@ -271,6 +271,8 @@ impl SpatialIndex {
         let mut kept = std::collections::HashSet::new();
         let mut offset = 0u32;
         let mut room = DimensionRoom::default();
+        // The most items a patch of the previous tree may remove and insert together.
+        let patchable = prev.map(|p| p.tree.size() / PATCH_COST);
         for (key, items) in store.chunk_slices() {
             let c = match old.get(&key) {
                 Some(c) if c.ents.len() == items.len() => {
@@ -279,7 +281,11 @@ impl SpatialIndex {
                 }
                 _ => {
                     let c = Arc::new(ChunkIx::build(d, key, items, &mut room));
-                    inserted.extend(c.items());
+                    // Only a patch of the previous tree reads these: with no previous index, or
+                    // once they alone are too many to patch, the tree is bulk-loaded from the chunks.
+                    if patchable.is_some_and(|most| inserted.len() <= most) {
+                        inserted.extend(c.items());
+                    }
                     c
                 }
             };
@@ -290,7 +296,7 @@ impl SpatialIndex {
         // Patch the previous tree when nearly all of it survives; otherwise bulk-load.
         let patched = prev.and_then(|p| {
             removed.extend(p.chunks.iter().filter(|(_, c)| !kept.contains(&c.serial)).flat_map(|(_, c)| c.items()));
-            let few = (removed.len() + inserted.len()) * PATCH_COST <= p.tree.size();
+            let few = removed.len() + inserted.len() <= p.tree.size() / PATCH_COST;
             few.then(|| patch_tree(&p.tree, removed.into_iter(), inserted.into_iter())).flatten()
         });
         let tree = patched.unwrap_or_else(|| RTree::bulk_load(chunks.iter().flat_map(|(_, c)| c.items()).collect()));
