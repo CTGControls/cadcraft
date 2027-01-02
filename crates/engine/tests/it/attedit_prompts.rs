@@ -622,3 +622,27 @@ fn insert_and_attedit_say_that_a_single_line_attribute_loses_a_line_break() {
         }
     }
 }
+
+#[test]
+fn ddatte_takes_a_selected_block_reference_at_once() {
+    let mut s = with_block();
+    let h = handle(&insert(&mut s, 100.0, json!({})));
+    s.set_selection(vec![h]);
+    s.cmdline("ddatte").unwrap();
+    assert!(s.prompt_text().contains("Enter value for T <one>"), "{}", s.prompt_text());
+    type_lines(&mut s, &["picked", ""]);
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!((value(&s, h, "T"), value(&s, h, "U")), ("picked".into(), "u".into()));
+}
+
+#[test]
+fn ddatte_in_a_routine_takes_its_own_pick_with_a_block_already_selected() {
+    // Taking the selection would end DDATTE before "_l", which would then start LINE (#2992).
+    let mut s = with_block();
+    let h = handle(&insert(&mut s, 100.0, json!({})));
+    s.set_selection(vec![h]);
+    s.cmdline("(command \"_.ddatte\" \"_l\")").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!((value(&s, h, "T"), value(&s, h, "U")), ("one".into(), "u".into()));
+    assert_eq!(s.doc().unwrap().model.iter().count(), 1, "nothing else was started or drawn");
+}

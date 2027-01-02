@@ -25,9 +25,10 @@ pub(super) fn attedit_spec() -> CommandSpec {
         .interactive(|_| Ok(Box::new(AtteditM::default())))
 }
 
-/// DDATTE: AutoCAD shows a dialog with one block reference's attribute values. There is none here
-/// yet, so typed it asks for the values as ATTEDIT does; run by a routine (`command`) the pick
-/// counts as the dialog closed with OK and every value kept (#2992). The JSON form is ATTEDIT's.
+/// DDATTE: AutoCAD shows a dialog with one block reference's attribute values. DDATTE does not
+/// open one here, so typed it asks for the values as ATTEDIT does; run by a routine (`command`)
+/// the pick counts as the dialog closed with OK and every value kept (#2992). The JSON form is
+/// ATTEDIT's.
 pub(super) fn ddatte_spec() -> CommandSpec {
     CommandSpec::new("ddatte", "Edit Attributes", run)
         .params("{handle, values: {TAG: value} (tags in any case)} → {changed, unknownTags?}; typed: ATTEDIT's prompts, or from LISP `command` only the pick")
@@ -697,6 +698,11 @@ struct DdatteM(AtteditM);
 impl Interactive for DdatteM {
     fn name(&self) -> &'static str {
         "DDATTE"
+    }
+    /// Typed, a selected block reference is taken at once, as by ATTEDIT. A routine makes its own
+    /// pick: ending on the selection would leave that pick to run as the next command (#2992).
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        if s.lisp_running() { Ok(Step::Continue) } else { self.0.begin(s) }
     }
     fn prompt(&self, s: &Session) -> Prompt {
         self.0.prompt(s)
