@@ -689,7 +689,7 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
         })
         .flat_map(|v| v.extra.iter().filter(|t| t.code == 361).map(|t| t.value.trim().to_ascii_uppercase()))
         .collect();
-    let memo = retained_objects(&objects, &ents, &ids, &by_handle, (root.as_deref(), &root_entries), &xdict_of, &inserts, &suns);
+    let memo = retained_objects(&objects, &ents, &ids, &by_handle, (root.as_deref(), &root_entries), &xdict_of, (&inserts, &suns));
     let mut f = Foreign::default();
     let mut kept: HashSet<String> = HashSet::new();
     for (i, (kind, _, t)) in objects.iter().enumerate() {
@@ -983,8 +983,7 @@ fn retained_objects(
     by_handle: &HashMap<String, usize>,
     (root, root_entries): (Option<&str>, &[(String, String)]),
     xdict_of: &HashMap<String, String>,
-    inserts: &HashSet<String>,
-    suns: &HashSet<String>,
+    (inserts, suns): (&HashSet<String>, &HashSet<String>),
 ) -> HashMap<usize, bool> {
     let root_keys = root_key_index(root_entries);
     let root_key = |handle: &str| root_keys.get(handle).copied();
@@ -2657,6 +2656,26 @@ fn unreferenced_lone_table_style(f: &Foreign) -> Option<LoneTableStyle> {
     Some(style)
 }
 
+/// A viewport's SUN object goes with the viewport: its owner chain ends at the modelled viewport
+/// entity, which the walk over kept objects credits only for unknown entities. Seed it alive when
+/// its owner viewport is written, so the object and the viewport's 361 pointer (in its extra
+/// groups) survive.
+fn keep_viewport_suns(
+    f: &Foreign,
+    own: &HashMap<String, Option<String>>,
+    hard: &HashMap<String, Vec<String>>,
+    written: &HashSet<String>,
+    alive: &mut HashMap<String, bool>,
+) {
+    for o in f.objects.iter().filter(|o| o.kind.eq_ignore_ascii_case("SUN")) {
+        let h = o.handle.hex();
+        let owner = owner_of(own.get(&h).cloned().flatten(), &h, hard, |x| alive.get(x) == Some(&true));
+        if owner.is_some_and(|o| written.contains(&o)) {
+            alive.insert(h, true);
+        }
+    }
+}
+
 /// Put the drawing's foreign data back into a written file's tags (see the module comment).
 /// `strings`: whether the file has a form for a proxy's separate string stream (a DXF of 2007 or
 /// later, or the DWG bridge); without one such a proxy is left out (#3229). Returns the foreign
@@ -2858,17 +2877,7 @@ pub(crate) fn finish(tags: &mut Vec<Tag>, d: &Drawing, reactors: &HashMap<Handle
         alive_memo
     });
     alive_memo.extend(rec.dropped.iter().map(|h| (h.clone(), false)));
-    // A viewport's SUN object goes with the viewport: its owner chain ends at
-    // the modelled viewport entity, which the walk above credits only for
-    // unknown entities. Seed it alive when its owner viewport is written, so
-    // the object and the viewport's 361 pointer (in its extra groups) survive.
-    for o in f.objects.iter().filter(|o| o.kind.eq_ignore_ascii_case("SUN")) {
-        let h = o.handle.hex();
-        let owner = owner_of(own.get(&h).cloned().flatten(), &h, &hard, |x| alive_memo.get(x) == Some(&true));
-        if owner.is_some_and(|o| written.contains(&o)) {
-            alive_memo.insert(h, true);
-        }
-    }
+    keep_viewport_suns(f, &own, &hard, &written, &mut alive_memo);
     // Drop kept AcDbAssocDependency objects whose dependentOnObject is no longer written. Also drop
     // the kept objects whose owner, as [`owner_of`] finds it, is a dropped dependency. Leaving an
     // active dependency with its group 330 remapped to "0" breaks the associative reactor invariant.
