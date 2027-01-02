@@ -1395,9 +1395,10 @@ fn drawing_to_save_with(s: &Session, hook: Option<SaveCopyHook>) -> Result<std::
     })) {
         // The host may have changed the copy before panicking. Rebuild it only on failure.
         drop(d);
-        // The host's panic payload may itself panic on drop. Don't drop a second one.
+        // The host's panic payload may itself panic on drop. Leak that second payload on purpose:
+        // dropping it could panic again, out of the save.
         if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-            std::mem::forget(nested);
+            Box::leak(nested);
         }
         return drawing_with_view(s);
     }
@@ -2266,6 +2267,31 @@ mod tests {
         assert_ne!(saved.header.str("LASTSAVEDBY", ""), "incomplete");
         assert_eq!(s.state().unwrap().drawing().next_handle(), next);
         assert_eq!(saved.next_handle(), next);
+    }
+
+    #[test]
+    #[cfg(panic = "unwind")]
+    fn save_copy_does_not_drop_a_second_panic_payload() {
+        struct Second;
+        impl Drop for Second {
+            fn drop(&mut self) {
+                panic!("second cleanup failed");
+            }
+        }
+        struct First;
+        impl Drop for First {
+            fn drop(&mut self) {
+                std::panic::panic_any(Second);
+            }
+        }
+
+        fn broken(_: &mut super::Drawing) {
+            std::panic::panic_any(First);
+        }
+
+        let s = Session::new();
+        let saved = super::drawing_to_save_with(&s, Some(broken)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&saved, s.state().unwrap().drawing()));
     }
 
     #[test]
