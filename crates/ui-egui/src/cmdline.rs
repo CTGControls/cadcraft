@@ -1474,13 +1474,14 @@ mod tests {
     }
 
     /// A dashed built-in alias the user gave to another command is offered as the user's command,
-    /// which is what choosing the row runs (#3932).
+    /// which is what choosing the row runs (#3932). The alias store is shared by the whole process, so
+    /// this takes over an alias no other test types.
     #[test]
     fn autocomplete_names_the_command_a_taken_over_dashed_alias_runs() {
         let _alone = crate::aliasdlg::lock_alias_store();
         let mut app = CadApp::new(Session::new(), crate::Services::default());
-        app.session.execute("aliasedit", &serde_json::json!({ "set": { "-layer": "line" } })).unwrap();
-        let rows: Vec<Suggestion> = suggestions("-lay", &|_| false).into_iter().filter(|s| s.id == "-LAYER").collect();
+        app.session.execute("aliasedit", &serde_json::json!({ "set": { "-overkill": "line" } })).unwrap();
+        let rows: Vec<Suggestion> = suggestions("-over", &|_| false).into_iter().filter(|s| s.id == "-OVERKILL").collect();
         let ran: Vec<Option<&str>> = rows
             .iter()
             .map(|row| {
@@ -1490,8 +1491,8 @@ mod tests {
                 app.session.running.as_ref().and_then(|r| cadcraft_engine::cmd::find_command(&r.id)).map(|c| c.label)
             })
             .collect();
-        app.session.execute("aliasedit", &serde_json::json!({ "remove": ["-layer"] })).unwrap();
-        assert!(!rows.is_empty(), "-LAYER is offered");
+        app.session.execute("aliasedit", &serde_json::json!({ "remove": ["-overkill"] })).unwrap();
+        assert!(!rows.is_empty(), "-OVERKILL is offered");
         assert_eq!(ran, rows.iter().map(|row| Some(row.label)).collect::<Vec<_>>(), "{rows:?}");
     }
 
