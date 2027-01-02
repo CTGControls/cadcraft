@@ -1,26 +1,36 @@
-use super::common::{T, common, ocs_n};
+use std::borrow::Cow;
+
+use super::common::{T, common, entity_groups, first_outside_app, ocs_n, outside_app};
 use super::{Attrib, AttribModes, AttribProps, Common, HAlign, MText, MultilineAttrib, Tag, Text, VAlign, Vec2, Vec3, mtext_dxf};
 
 /// The properties an ATTRIB carries itself: those it has groups for, its layer (group 8) among
-/// them even when it is its block reference's, as its definition may be on another layer.
+/// them even when it is its block reference's, as its definition may be on another layer. Layer
+/// and linetype are taken from anywhere in the record; colour and lineweight only from the groups
+/// [`common`] reads them from, so one it does not read leaves the definition's.
 pub(super) fn attrib_props(t: &T) -> AttribProps {
     let c = common(t);
+    let own = |code| first_outside_app(t.0, code);
+    let groups = entity_groups(t.0);
+    let read = |code| first_outside_app(&groups, code).is_some();
     AttribProps {
-        layer: t.s(8).filter(|l| !l.is_empty()),
-        color: (t.i(62).is_some() || t.i(420).is_some()).then_some(c.color),
-        linetype: t.s(6).filter(|l| !l.is_empty()),
-        lineweight: t.i(370).is_some().then_some(c.lineweight),
+        layer: own(8).map(Tag::str).filter(|l| !l.is_empty()),
+        color: (read(62) || read(420)).then_some(c.color),
+        linetype: own(6).map(Tag::str).filter(|l| !l.is_empty()),
+        lineweight: read(370).then_some(c.lineweight),
     }
 }
 
 /// An attribute's modes from its own groups: flags (70) 4 verify and 8 preset, and Lock
 /// position, the 280 after its tag in its subclass (a 280 before the tag is the subclass version).
+/// Its field length is the 73 in its subclass (`own` ends before any embedded multiline text,
+/// whose own 73 is its line spacing style), outside any application-defined group.
 pub(super) fn attrib_modes(own: &[Tag]) -> AttribModes {
     let flags = own.iter().find(|t| t.code == 70).map(Tag::i64).unwrap_or(0);
-    let sub = own.iter().position(|t| t.code == 100 && t.str().trim().starts_with("AcDbAttribute")).unwrap_or(0);
+    let sub = outside_app(own).find(|(_, t)| t.code == 100 && t.str().trim().starts_with("AcDbAttribute")).map_or(0, |(i, _)| i);
     let rest = own.get(sub..).unwrap_or_default();
     let lock_position = rest.iter().position(|t| t.code == 2).is_some_and(|at| rest.iter().skip(at + 1).any(|t| t.code == 280 && t.i64() != 0));
-    AttribModes { verify: flags & 4 != 0, preset: flags & 8 != 0, lock_position }
+    let field_length = outside_app(rest).find(|(_, t)| t.code == 73).and_then(|(_, t)| i16::try_from(t.i64()).ok()).unwrap_or(0);
+    AttribModes { verify: flags & 4 != 0, preset: flags & 8 != 0, lock_position, hidden: false, field_length }
 }
 
 /// An ATTRIB's or ATTDEF's groups split at its embedded multiline text (`101 Embedded Object`):
@@ -30,6 +40,22 @@ pub(super) fn split_embedded(tags: &[Tag]) -> (&[Tag], Option<&[Tag]>) {
         Some(i) => (tags.get(..i).unwrap_or(tags), tags.get(i + 1..)),
         None => (tags, None),
     }
+}
+
+/// The groups of an ATTRIB's or ATTDEF's own record that describe its text. All of them, but in
+/// a `multiline` one those from its `AcDbAttribute`/`AcDbAttributeDefinition` subclass on include
+/// the multiline header (71, 72 and the point 11, with the field length 73): there 72 isn't the
+/// justification nor 11 the alignment point, and a left-justified attribute writes no 72 of its
+/// own, so the header's was read and the attribute came out centred. A single-line attribute
+/// keeps every group, as some writers put its 72 and 11 in that subclass.
+pub(super) fn attrib_text_groups(own: &[Tag], multiline: bool) -> Cow<'_, [Tag]> {
+    if !multiline {
+        return Cow::Borrowed(own);
+    }
+    // An application's group (102) may hold anything, the marker's text included.
+    let at = outside_app(own).find(|(_, t)| t.code == 100 && t.str().trim().starts_with("AcDbAttribute")).map_or(own.len(), |(i, _)| i);
+    let (text, attrib) = own.split_at(at);
+    Cow::Owned(text.iter().chain(attrib.iter().filter(|t| !matches!(t.code, 71 | 72 | 73 | 11 | 21 | 31))).cloned().collect())
 }
 
 /// A multiline attribute's text, from the MTEXT groups embedded in it.
@@ -44,8 +70,9 @@ pub(super) fn mtext_from(tags: &[Tag], c: &Common) -> MText {
     // The MTEXT's own groups: an embedded object (group 101) reuses their codes (44 is its
     // column width, not the line spacing factor).
     let columns = mtext_dxf::read_columns(tags);
+    let linked = mtext_dxf::linked_columns(tags);
     let tags = mtext_dxf::own(tags);
-    let t = T(tags);
+    let t = T(&tags);
     // Contents: code 3 chunks followed by code 1.
     let mut contents = String::new();
     for tg in tags.iter().filter(|x| x.code == 3) {
@@ -55,7 +82,7 @@ pub(super) fn mtext_from(tags: &[Tag], c: &Common) -> MText {
     let contents = mtext_dxf::decode_contents(&contents);
     // The direction comes from the MTEXT's own groups only: in an R2018+ embedded object
     // (group 101), 11 is the insertion point, not the X-axis direction (#667, as in #834).
-    let own = T(mtext_dxf::before_columns(tags));
+    let own = T(mtext_dxf::before_columns(&tags));
     let mut rotation = match (own.f(11), own.f(21)) {
         (Some(x), Some(y)) if x != 0.0 || y != 0.0 => Vec2::new(x, y).angle(),
         _ => own.fd(50, 0.0).to_radians(),
@@ -72,18 +99,17 @@ pub(super) fn mtext_from(tags: &[Tag], c: &Common) -> MText {
             a => a,
         };
     }
-    let background = own.i(90).filter(|&m| (m & 0x03) != 0).map(|m| {
-        let mask = (m & 0x03) as u8;
-        // A colour under a window-fill mask (bit 2) is not written back (strict readers
-        // refuse the colour groups there), so it is dropped here instead of flipping to
-        // none on the first save.
-        let color = (mask & 0x03 == 1).then(|| {
-            if let Some(tc) = own.i(421) {
-                Some(cadcraft_color::Color::True(cadcraft_color::Rgb::from_u32(tc as u32)))
-            } else {
-                own.i(63).map(|aci| cadcraft_color::Color::from_aci(aci as i16))
-            }
-        }).flatten();
+    // Group 90: 1 and 2 are the fill, 16 is the text frame.
+    let background = own.i(90).filter(|&m| (m & 0x13) != 0).map(|m| {
+        let mask = (m & 0x13) as u8;
+        // A frame alone has no fill colour, whatever groups 63 and 421 say.
+        let color = if mask & 0x03 == 0 {
+            None
+        } else if let Some(tc) = own.i(421) {
+            Some(cadcraft_color::Color::True(cadcraft_color::Rgb::from_u32(tc as u32)))
+        } else {
+            own.i(63).map(|aci| cadcraft_color::Color::from_aci(aci as i16))
+        };
         let scale = own.fd(45, 1.5).clamp(1.0, 5.0);
         cadcraft_doc::MTextBackground { mask, color, scale }
     });
@@ -92,8 +118,9 @@ pub(super) fn mtext_from(tags: &[Tag], c: &Common) -> MText {
         height: t.fd(40, 0.2).max(1e-9),
         // An MTEXT's width is one column's: with columns, the column width (48, or 44 of the
         // embedded object) rather than 41, which ZWCAD and AutoCAD write as the total width.
-        width: match &columns {
-            Some((_, w)) if *w > 0.0 => *w,
+        width: match (&columns, &linked) {
+            (Some((_, w)), _) if *w > 0.0 => *w,
+            (_, Some((w, _, _))) if *w > 0.0 => *w,
             _ => t.fd(41, 0.0).max(0.0),
         },
         attach,
@@ -107,7 +134,13 @@ pub(super) fn mtext_from(tags: &[Tag], c: &Common) -> MText {
     }
 }
 
-pub(super) fn text_from(t: &T) -> Text {
+/// A TEXT, or (with `attribute`) an ATTRIB or ATTDEF. The vertical alignment is group 73 for
+/// TEXT and group 74 for attributes, whose group 73 is the field length: a writer that emits
+/// the field length (acadrust's DWG bridge always does, AutoCAD may) used to turn every
+/// attribute into baseline text, which put centred and right-aligned ones half a height too
+/// high and top-aligned ones a whole height (their alignment point is then taken for the
+/// baseline); left-aligned ones were saved by their precomputed insertion point.
+pub(super) fn text_from(t: &T, attribute: bool) -> Text {
     let h = match t.i(72).unwrap_or(0) {
         1 => HAlign::Center,
         2 => HAlign::Right,
@@ -116,10 +149,7 @@ pub(super) fn text_from(t: &T) -> Text {
         5 => HAlign::Fit,
         _ => HAlign::Left,
     };
-    // Vertical alignment: TEXT carries it in group 73, ATTRIB/ATTDEF in group 74 (their
-    // 73 is the field length, written by DWG renditions ahead of the 74). Preferring 74
-    // is safe for TEXT, which has no group 74.
-    let v = match t.i(74).or_else(|| t.i(73)).unwrap_or(0) {
+    let v = match t.i(if attribute { 74 } else { 73 }).unwrap_or(0) {
         1 => VAlign::Bottom,
         2 => VAlign::Middle,
         3 => VAlign::Top,
@@ -217,19 +247,11 @@ pub(super) fn attdef(tags: &[Tag], c: &mut Common) -> Attrib {
     // A multiline definition has its text as embedded MTEXT after its own groups.
     let (own, embedded) = split_embedded(tags);
     let multiline = multiline_attrib(embedded, c);
+    let text_groups = attrib_text_groups(own, multiline.is_some());
     let own = T(own);
-    let mut text = text_from(&own);
+    let mut text = text_from(&T(&text_groups), true);
     if flatten_tilted(&mut text, &own) {
         c.extrusion = Vec3::Z;
-    } else {
-        // Facing down: `text_from` already mirrored the points into plan coordinates, so an
-        // axis-aligned normal is spent the same way (the writer writes neither normal nor
-        // thickness for an ATTDEF, and keeping (0,0,-1) flipped it to +Z on the first save).
-        let n = Vec3::new(own.fd(210, 0.0), own.fd(220, 0.0), own.fd(230, 1.0));
-        if n.z < 0.0 && n.x.hypot(n.y) <= 1e-3 * n.z.abs() {
-            c.thickness = -c.thickness;
-            c.extrusion = Vec3::Z;
-        }
     }
     if let Some(m) = &multiline {
         text.value.clone_from(&m.read_as);
