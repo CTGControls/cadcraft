@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use cadcraft_color::Color;
 use cadcraft_doc::{BlockBoundsCache, Drawing, EntityKind, Gradient, Handle, Hatch, HatchLoop, entity_bounds_cached};
-use cadcraft_geom::{PolyVertex, Polyline, Vec2, Vec3, point_in_polygon};
+use cadcraft_geom::{PolyVertex, Polyline, Vec2, Vec3, bulge_to_arc, point_in_polygon};
 use serde_json::{Value, json};
 
 use super::assoc::detach;
@@ -164,28 +164,36 @@ fn same_measure(a: &[Vec2], b: &[Vec2], eps: f64) -> bool {
 }
 
 /// The closed outline of `vs` as points, its arcs cut into chords at most `tol` away. Unlike
-/// [`Polyline::tessellate`], also for an arc with a radius over a million times `tol`.
-fn flatten(vs: &[PolyVertex], tol: f64) -> Vec<Vec2> {
-    let mut out = Vec::with_capacity(vs.len());
+/// [`Polyline::tessellate`], also for an arc with a radius over a million times `tol`. `None` when
+/// the outline would have more than `limit` points; nothing over that is allocated. A segment is
+/// straight when [`bulge_to_arc`] takes it for straight.
+fn flatten(vs: &[PolyVertex], tol: f64, limit: usize) -> Option<Vec<Vec2>> {
+    let mut out = Vec::with_capacity(vs.len().min(limit));
     for (v, w) in vs.iter().zip(vs.iter().cycle().skip(1)) {
+        if out.len() >= limit {
+            return None;
+        }
         out.push(v.p);
-        let (bulge, chord) = (v.bulge, v.p.dist(w.p));
-        if bulge.abs() < 1e-12 || chord <= 0.0 {
+        if bulge_to_arc(v.p, w.p, v.bulge).is_none() {
             continue;
         }
+        let (bulge, chord) = (v.bulge, v.p.dist(w.p));
         // Worked out from the chord, as the center of a large arc is too far away to be exact.
         // The diameter has the sign of the bulge.
         let sweep = 4.0 * bulge.atan();
         let diameter = chord * (1.0 + bulge * bulge) / (2.0 * bulge);
         let gap = diameter.abs() * sweep * sweep / 16.0;
         let n = (1..4096_u32).find(|&n| gap <= tol * f64::from(n) * f64::from(n)).unwrap_or(4096);
+        if out.len().saturating_add(n as usize - 1) > limit {
+            return None;
+        }
         let tangent = v.p.angle_to(w.p) - sweep / 2.0;
         out.extend((1..n).map(|i| {
             let turn = sweep / 2.0 * f64::from(i) / f64::from(n);
             Vec2::polar(v.p, diameter * turn.sin(), tangent + turn)
         }));
     }
-    out
+    Some(out)
 }
 
 /// Whether two closed loops follow the same outline once within `eps`, wherever each one starts,
@@ -194,8 +202,11 @@ fn same_outline(a: &[PolyVertex], b: &[PolyVertex], eps: f64) -> bool {
     if same_vertices_within(a, b, LOOP_EPS, MAX_OUTLINE_WORK) {
         return true;
     }
-    let (pa, pb) = (flatten(a, eps * 0.1), flatten(b, eps * 0.1));
-    pa.len().saturating_mul(pb.len()) <= MAX_OUTLINE_WORK && same_measure(&pa, &pb, eps) && runs_along(&pa, &pb, eps) && runs_along(&pb, &pa, eps)
+    // Each flattened outline has at least as many points as the loop has vertices, so these limits
+    // keep the pairs of edges within `MAX_OUTLINE_WORK` before anything large is allocated.
+    let Some(pa) = flatten(a, eps * 0.1, MAX_OUTLINE_WORK / b.len().max(1)) else { return false };
+    let Some(pb) = flatten(b, eps * 0.1, MAX_OUTLINE_WORK / pa.len().max(1)) else { return false };
+    same_measure(&pa, &pb, eps) && runs_along(&pa, &pb, eps) && runs_along(&pb, &pa, eps)
 }
 
 /// How far the chords [`closed_loop`] gives for `e` may lie from its curve.
@@ -715,7 +726,8 @@ pub(super) fn run_hatchedit(s: &mut Session, p: &Value) -> Result<Value> {
                 if missing == 0 {
                     h = linked;
                 } else {
-                    notes.push(format!("Hatch {}: no boundary object found for {missing} loop(s); it stays non-associative.", handle.hex()));
+                    let kept = if h.associative { "it keeps the links it had" } else { "it stays non-associative" };
+                    notes.push(format!("Hatch {}: no boundary object found for {missing} loop(s); {kept}.", handle.hex()));
                 }
             }
             None => {}

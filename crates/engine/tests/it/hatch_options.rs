@@ -133,6 +133,31 @@ fn hatchedit_refuses_a_boundary_with_other_edges() {
     assert_eq!(v["messages"].as_array().unwrap().len(), 1, "{v}");
 }
 
+/// A hatch that is still linked keeps its links when the boundary given does not match, and the
+/// message does not call it non-associative.
+#[test]
+fn hatchedit_says_a_linked_hatch_keeps_its_links() {
+    let mut s = Session::new();
+    let notched = pline(&mut s, json!([[0, 0], [5, 5], [10, 0], [10, 10], [0, 10]]));
+    let above = pline(&mut s, json!([[0, 0], [10, 0], [10, 10], [5, 5], [0, 10]]));
+    let h = handle(&s.execute("hatch", &json!({ "handles": [notched.clone()] })).unwrap());
+    let v = s.execute("hatchedit", &json!({ "handles": [h.clone()], "associative": true, "boundary": [above] })).unwrap();
+    let now = hatch(&s, &h);
+    assert!(now.associative && now.loops[0].sources == [Handle::parse_hex(&notched).unwrap()], "{v}");
+    let message = v["messages"][0].as_str().unwrap();
+    assert!(message.contains("keeps the links") && !message.contains("non-associative"), "{message}");
+}
+
+/// A segment the geometry library takes for straight is straight here too: one shorter than its
+/// tolerance with a huge bulge adds no circle to the outline.
+#[test]
+fn hatchedit_links_a_boundary_with_a_degenerate_arc_segment() {
+    let mut s = Session::new();
+    let to = pline(&mut s, json!([[0, 0], [10, 0], [10, 10], [0, 10], { "p": [0, 5], "bulge": 1e9 }, [0, 5.0000000005]]));
+    let (h, v) = relink(&mut s, json!([[0, 0], [10, 0], [10, 10], [0, 10]]), &to);
+    assert!(h.associative, "{v}");
+}
+
 /// An outline traced twice has the same edges, but the next edit would empty the hatch: two
 /// turns cancel out.
 #[test]
