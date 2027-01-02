@@ -206,8 +206,7 @@ pub fn next_id(d: &Drawing) -> u32 {
 /// Interpret a constraint against the model's current parameters, appending its auxiliary
 /// unknowns (contact parameters) to the model, settled with the geometry held still.
 pub(crate) fn interpret(c: &Constraint, model: &mut Model, target: f64) -> Result<Built, String> {
-    let x = model.x0.clone();
-    let mut b = Built::new(c, model, &x, target)?;
+    let mut b = Built::new(c, model, &model.x0, target)?;
     if b.aux_init.is_empty() {
         return Ok(b);
     }
@@ -238,9 +237,10 @@ pub(crate) struct Comp {
 }
 
 impl Comp {
-    fn locks(&self, skip: Option<usize>) -> Vec<bool> {
+    fn locks(&self, skip: Option<usize>, with_hold: bool) -> Vec<bool> {
         let mut locked = vec![false; self.model.x0.len()];
-        for &j in &self.held {
+        let held: &[usize] = if with_hold { &self.held } else { &[] };
+        for &j in held {
             if let Some(l) = locked.get_mut(j) {
                 *l = true;
             }
@@ -260,7 +260,15 @@ impl Comp {
         locked
     }
     pub(crate) fn free(&self, skip: Option<usize>) -> Vec<usize> {
-        self.locks(skip).iter().enumerate().filter(|(_, l)| !**l).map(|(i, _)| i).collect()
+        self.free_of(skip, true)
+    }
+    /// As [`Comp::free`], but with the points this solve holds left free: redundancy is judged
+    /// against the drawing's own constraints, not against a hold.
+    fn free_unheld(&self, skip: Option<usize>) -> Vec<usize> {
+        self.free_of(skip, false)
+    }
+    fn free_of(&self, skip: Option<usize>, with_hold: bool) -> Vec<usize> {
+        self.locks(skip, with_hold).iter().enumerate().filter(|(_, l)| !**l).map(|(i, _)| i).collect()
     }
     pub(crate) fn eval(&self, x: &[f64], out: &mut Vec<f64>, skip: Option<usize>) {
         for (i, b) in self.built.iter().enumerate() {
@@ -359,6 +367,9 @@ impl Comp {
         ids
     }
 }
+
+/// How far, at any coordinates, a direction may be from what its constraint asks for, in radians.
+const MAX_ANGLE_ERROR: f64 = 1e-6;
 
 fn scale_tol(x: &[f64]) -> f64 {
     1e-9 * x.iter().fold(1.0f64, |m, v| m.max(v.abs()))
@@ -527,22 +538,26 @@ pub fn solve(d: &mut Drawing, opts: &SolveOptions) -> Result<SolveReport, SolveE
 /// Largest residual of each constraint at the current geometry (`None` when it cannot be
 /// interpreted).
 pub fn residuals(d: &Drawing) -> Vec<(u32, Option<f64>)> {
-    let mut e = env(d);
+    residuals_with_model(d, residual_model(d)).collect()
+}
+
+fn residual_model(d: &Drawing) -> Model {
     let handles: Vec<Handle> = d.constraints.iter().flat_map(|c| c.refs.iter().map(|r| r.handle)).collect();
-    let mut model = Model::build(d, &handles);
-    d.constraints
-        .iter()
-        .take(MAX_CONSTRAINTS)
-        .map(|c| {
-            let target = if c.kind.is_dimensional() { constraint_value(&mut e, c).ok() } else { Some(0.0) };
-            let r = target.and_then(|t| interpret(c, &mut model, t).ok()).map(|b| {
-                let mut out = Vec::new();
-                b.eval(&model, &model.x0, &mut out);
-                lm::max_abs(&out)
-            });
-            (c.id, r)
-        })
-        .collect()
+    Model::build(d, &handles)
+}
+
+fn residuals_with_model(d: &Drawing, mut model: Model) -> impl Iterator<Item = (u32, Option<f64>)> + '_ {
+    let mut e = env(d);
+    let mut out = Vec::new();
+    d.constraints.iter().take(MAX_CONSTRAINTS).map(move |c| {
+        let target = if c.kind.is_dimensional() { constraint_value(&mut e, c).ok() } else { Some(0.0) };
+        let r = target.and_then(|t| interpret(c, &mut model, t).ok()).map(|b| {
+            out.clear();
+            b.eval(&model, &model.x0, &mut out);
+            lm::max_abs(&out)
+        });
+        (c.id, r)
+    })
 }
 
 /// Put back what each Fix locks where `before` had it, and report whether anything moved.
@@ -683,9 +698,22 @@ pub fn moved_anchors(d: &Drawing, before: &Drawing) -> Vec<(u32, Vec2)> {
 
 /// True when every interpretable constraint holds at the current geometry.
 pub fn all_satisfied(d: &Drawing) -> bool {
-    let handles: Vec<Handle> = d.constraints.iter().flat_map(|c| c.refs.iter().map(|r| r.handle)).collect();
-    let tol = scale_tol(&Model::build(d, &handles).x0) * 10.0;
-    residuals(d).iter().all(|(_, r)| r.is_none_or(|v| v <= tol))
+    let model = residual_model(d);
+    let tol = scale_tol(&model.x0) * 10.0;
+    residuals_with_model(d, model).all(|(_, r)| r.is_none_or(|v| v <= tol))
+}
+
+/// True when `c`, which need not be one of the drawing's constraints, holds at the current geometry.
+pub fn holds(d: &Drawing, c: &Constraint) -> bool {
+    let target = if c.kind.is_dimensional() { constraint_value(&mut env(d), c).ok() } else { Some(0.0) };
+    let handles: Vec<Handle> = c.refs.iter().map(|r| r.handle).collect();
+    let mut model = Model::build(d, &handles);
+    let Some(b) = target.and_then(|t| interpret(c, &mut model, t).ok()) else { return false };
+    let mut out = Vec::new();
+    b.eval(&model, &model.x0, &mut out);
+    let tol = scale_tol(&model.x0) * 10.0;
+    // Far from the origin that is a real angle: a tenth of a radian at 1e7.
+    out.iter().enumerate().all(|(row, v)| v.abs() <= if b.is_length(row) { tol } else { tol.min(MAX_ANGLE_ERROR) })
 }
 
 /// Check that a constraint's references make sense for its type.
@@ -785,11 +813,12 @@ pub fn add(d: &mut Drawing, mut c: Constraint, opts: &SolveOptions) -> Result<u3
         ids.insert(0, id);
         return Err(SolveError::Conflict { ids });
     }
-    // Redundancy: the new rows must raise the rank.
+    // Redundancy: the new rows must raise the rank. Points held only for this solve are left
+    // free here, so a hold does not make a new constraint redundant.
     if let Some(nb) = comp.built.iter().find(|b| b.id == id)
         && nb.rows > 0
     {
-        let free = comp.free(None);
+        let free = comp.free_unheld(None);
         let mut ordered: Vec<&Built> = comp.built.iter().filter(|b| b.id != id).collect();
         ordered.push(nb);
         let f = |x: &[f64], out: &mut Vec<f64>| {
@@ -800,6 +829,10 @@ pub fn add(d: &mut Drawing, mut c: Constraint, opts: &SolveOptions) -> Result<u3
         let rows_all: usize = ordered.iter().map(|b| b.rows).sum();
         let rows_old = rows_all - nb.rows;
         let nf = free.len();
+        // With a hold, `run` was bounded over fewer parameters than this check perturbs.
+        if (rows_all as f64) * (rows_all as f64) * (nf as f64) > 4e8 || comp.eval_work(&free, None) > MAX_EVAL_WORK {
+            return Err(SolveError::TooLarge);
+        }
         let jac = lm::jacobian(&f, &o.x, &free, rows_all);
         let r_all = lm::rank_qr(&jac, rows_all, nf);
         let r_old = lm::rank_qr(jac.get(..rows_old * nf).unwrap_or_default(), rows_old, nf);
@@ -811,21 +844,27 @@ pub fn add(d: &mut Drawing, mut c: Constraint, opts: &SolveOptions) -> Result<u3
     if let Some(pos) = comp.built.iter().position(|b| b.id == id)
         && comp.built.get(pos).is_some_and(|b| b.form == Form::Lock)
     {
-        let before = comp.free(Some(pos));
+        let before = comp.free_unheld(Some(pos));
         if comp.eval_work(&before, Some(pos)) > MAX_EVAL_WORK {
             return Err(SolveError::TooLarge);
         }
-        let after = comp.free(None);
+        let after = comp.free_unheld(None);
         let locked: Vec<usize> = before.iter().enumerate().filter(|(_, j)| !after.contains(j)).map(|(k, _)| k).collect();
         let rows_old = comp.rows(Some(pos));
         let nf = before.len();
+        // `run` was bounded without the held points, which are in this check. Only the existing rows
+        // count: this Fix's own rows would refuse a large object `run` accepts.
+        let rows_all = rows_old + locked.len();
+        if (rows_old as f64) * (rows_old as f64) * (nf as f64) > 4e8 {
+            return Err(SolveError::TooLarge);
+        }
         let f = |x: &[f64], out: &mut Vec<f64>| comp.eval(x, out, Some(pos));
         let mut jac = lm::jacobian(&f, &o.x, &before, rows_old);
         let r_old = lm::rank_qr(&jac, rows_old, nf);
         for k in &locked {
             jac.extend((0..nf).map(|c| if c == *k { 1.0 } else { 0.0 }));
         }
-        if locked.is_empty() || lm::rank_qr(&jac, rows_old + locked.len(), nf) < r_old + locked.len() {
+        if locked.is_empty() || lm::rank_qr(&jac, rows_all, nf) < r_old + locked.len() {
             let mine: Vec<Handle> = comp.built.get(pos).map(|b| b.refs.iter().map(|r| r.handle).collect()).unwrap_or_default();
             let ids = comp.built.iter().filter(|b| b.id != id && b.refs.iter().any(|r| mine.contains(&r.handle))).map(|b| b.id).collect();
             return Err(SolveError::Redundant { ids });
