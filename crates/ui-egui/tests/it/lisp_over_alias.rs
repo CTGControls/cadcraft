@@ -139,6 +139,14 @@ fn typed_textscr_is_not_ceded_to_a_routine_either() {
 }
 
 #[test]
+fn an_underscored_textscr_runs_the_routine_of_that_name() {
+    let mut app = CadApp::new(Session::new(), Services::default());
+    app.session.cmdline("(defun c:textscr () (command \"_.CIRCLE\" '(0 0) 5) (princ))").unwrap();
+    app.cmdline("_TEXTSCR");
+    assert_eq!(circles(&app), 1, "c:textscr ran");
+}
+
+#[test]
 fn textscr_in_capitals_is_not_ceded_to_a_routine() {
     let mut app = CadApp::new(Session::new(), Services::default());
     app.session.cmdline("(defun c:textscr () (command \"_.CIRCLE\" '(0 0) 5) (princ))").unwrap();

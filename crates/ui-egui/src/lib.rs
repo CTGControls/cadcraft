@@ -1044,10 +1044,11 @@ impl CadApp {
                 .unwrap_or_else(|| command.to_ascii_lowercase());
             // A command the drawing's LISP defines beats an alias of its name, here as in the engine:
             // the interface's dialogs and the clipboard must not take the alias first.
-            // A `.` is no longer in `name`, so it is read from what was typed.
+            // A `.` is no longer in `name`, so it is read from what was typed. Likewise `_`: an app-owned
+            // name typed with it (`_TEXTSCR`) asks for the drawing's routine of that name, if any.
             let built_in = first.trim_start_matches('_').starts_with('.');
-            let lisp_wins =
-                !first.starts_with('\'') && !built_in && !app_owns_name(&name.to_ascii_lowercase()) && self.session.lisp_command_beats_alias(&name);
+            let app_owned = !first.starts_with('_') && app_owns_name(&name.to_ascii_lowercase());
+            let lisp_wins = !first.starts_with('\'') && !built_in && !app_owned && self.session.lisp_command_beats_alias(&name);
             // A typed command drops a paste still waiting for the clipboard (a typed paste is held anew below).
             if !first.is_empty() && !self.paste.running {
                 self.paste.cancel();
