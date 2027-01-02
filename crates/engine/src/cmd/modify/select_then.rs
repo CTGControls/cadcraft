@@ -811,13 +811,12 @@ impl Interactive for SelectThen {
         if self.ask_erase {
             let yes = matches!(&i, Input::Keyword(k) if k == "Yes") || matches!(&i, Input::Text(t) if t.trim().to_ascii_lowercase().starts_with('y'));
             // Erasing the sources mirrors them in place, which leaves those on locked layers alone.
-            if yes {
-                let locked = on_locked_layers(s, &self.objs)?;
-                self.objs.retain(|h| !locked.contains(h));
-                say_locked(s, locked.len());
-            }
+            // The list is filtered apart from `objs`: MIRROR can refuse a Yes and ask again.
+            let locked = if yes { on_locked_layers(s, &self.objs)? } else { Vec::new() };
+            let objs: Vec<_> = self.objs.iter().copied().filter(|h| !locked.contains(h)).collect();
             let (a, b) = (self.pts[0], self.pts[1]);
-            mirror_entities(s, &self.objs, &Mat3::mirror(a, b), !yes)?;
+            mirror_entities(s, &objs, &Mat3::mirror(a, b), !yes)?;
+            say_locked(s, locked.len());
             s.set_selection(Vec::new());
             return Ok(Step::Done);
         }

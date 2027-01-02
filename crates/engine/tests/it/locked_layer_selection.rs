@@ -2,7 +2,8 @@
 //! many, as AutoCAD does ("10 found" then "6 were on a locked layer.").
 
 use cadcraft_engine::Session;
-use cadcraft_engine::doc::{EntityKind, Handle};
+use cadcraft_engine::doc::{Common, EntityKind, Handle, Image, Space};
+use cadcraft_geom::{Vec2, Vec3};
 use serde_json::json;
 
 fn line(s: &mut Session, a: [f64; 2], b: [f64; 2]) -> Handle {
@@ -201,4 +202,25 @@ fn scale_reference_then_copy_includes_objects_on_locked_layers() {
         assert_eq!(lines, 4, "{script:?}");
         assert_eq!(start(&s, held[0]), (0.0, 5.0), "{script:?}");
     }
+}
+
+/// A Yes that MIRROR refuses (a position-locked image) reports nothing, and a No after it still
+/// copies the objects on locked layers.
+#[test]
+fn mirror_refused_yes_then_no_copies_objects_on_locked_layers() {
+    let (mut s, _, _) = drawing(1);
+    let mut common = Common::default();
+    common.set_image_position_locked(true);
+    let image = Image { u: Vec3::new(2.0, 0.0, 0.0), v: Vec3::new(0.0, 2.0, 0.0), size: Vec2::new(4.0, 2.0), ..Image::default() };
+    s.doc_mut().unwrap().add(&Space::Model, common, EntityKind::Image(image)).unwrap();
+    s.cmdline("mirror").unwrap();
+    s.cmdline("all").unwrap();
+    s.script("\n0,-10 10,-10\n").unwrap();
+    let _ = s.cmdline("y");
+    assert!(s.running.is_some());
+    assert!(!s.log.iter().any(|m| m.contains("locked layer")), "{:?}", s.log);
+    s.cmdline("n").unwrap();
+    assert!(s.running.is_none());
+    let lines = s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Line(_))).count();
+    assert_eq!(lines, 4);
 }
