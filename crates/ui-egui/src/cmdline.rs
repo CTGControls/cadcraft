@@ -1473,6 +1473,28 @@ mod tests {
         assert!(suggestions_in(&plain, "ΛΙΝΕ").iter().any(|s| s.id == "LINE"));
     }
 
+    /// A dashed built-in alias the user gave to another command is offered as the user's command,
+    /// which is what choosing the row runs (#3932).
+    #[test]
+    fn autocomplete_names_the_command_a_taken_over_dashed_alias_runs() {
+        let _alone = crate::aliasdlg::lock_alias_store();
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.session.execute("aliasedit", &serde_json::json!({ "set": { "-layer": "line" } })).unwrap();
+        let rows: Vec<Suggestion> = suggestions("-lay", &|_| false).into_iter().filter(|s| s.id == "-LAYER").collect();
+        let ran: Vec<Option<&str>> = rows
+            .iter()
+            .map(|row| {
+                app.session.cancel();
+                app.cmd.buffer = row.id.clone();
+                submit(&mut app);
+                app.session.running.as_ref().and_then(|r| cadcraft_engine::cmd::find_command(&r.id)).map(|c| c.label)
+            })
+            .collect();
+        app.session.execute("aliasedit", &serde_json::json!({ "remove": ["-layer"] })).unwrap();
+        assert!(!rows.is_empty(), "-LAYER is offered");
+        assert_eq!(ran, rows.iter().map(|row| Some(row.label)).collect::<Vec<_>>(), "{rows:?}");
+    }
+
     #[test]
     fn ime_preedit_is_shown_and_its_commit_is_inserted_once() {
         use cadcraft_engine::geom::Vec2;
