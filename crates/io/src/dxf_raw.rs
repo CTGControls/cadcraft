@@ -754,8 +754,8 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
         // The whole table, not only the classes of kept objects: a class whose instances the
         // reader dropped (an AEC application class, say) is still the file's registration for
         // that application, and a DWG save that omits it loses the record AutoCAD wrote.
-        // Keeping the table also keeps proxy class numbers meaningful on re-save. A drawing
-        // with no foreign data at all keeps none of it (the writer's own classes suffice).
+        // Keeping the table also keeps proxy class numbers meaningful on re-save. So a file's
+        // CLASSES is kept even when the file holds nothing else to keep.
         f.complete_class_table = classes.iter().filter(|(k, _, _)| *k == "CLASS").count() <= MAX_OBJECTS;
         f.class_order = class_order;
     }
