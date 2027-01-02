@@ -1129,8 +1129,8 @@ pub fn entmake(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
 /// `entmake` of a LAYER list: 2 name, 70 flags (1 frozen, 2 frozen in new viewports, 4 locked),
 /// 62 colour (negative: the layer is off), 420 true colour, 6 linetype, 290 plot flag, 370
 /// lineweight. The list when the layer is made; nil, and no layer, when the name is missing,
-/// invalid or already in use, the linetype isn't loaded, the colour isn't 1 to 255, or a `-3`
-/// group holds data (there is nowhere to keep it).
+/// invalid or already in use, the linetype isn't loaded, the colour isn't 1 to 255, a numeric
+/// group holds text, or a `-3` group holds data (there is nowhere to keep it).
 fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
     use cadcraft_color::{Color, Rgb};
     let group = |code: i32| tags.iter().find(|t| t.code == code);
@@ -1140,13 +1140,22 @@ fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
     if !crate::cmd::valid_layer_name(&name) {
         return Value::Nil;
     }
-    let flags = group(70).map(Tag::i64).unwrap_or(0);
+    // A number must be a number: text in a numeric group is refused, not read as zero.
+    let integer = |code: i32| match group(code).map(|t| &t.value) {
+        None => Some(None),
+        Some(craft_dxf::Value::Int(i)) => Some(Some(*i)),
+        Some(craft_dxf::Value::Real(r)) if r.is_finite() => Some(Some(*r as i64)),
+        Some(_) => None,
+    };
+    let (Some(flags), Some(aci), Some(rgb), Some(plot), Some(weight)) = (integer(70), integer(62), integer(420), integer(290), integer(370)) else {
+        return Value::Nil;
+    };
+    let flags = flags.unwrap_or(0);
     let mut layer = cadcraft_doc::Layer::new(&name);
     layer.frozen = flags & 1 != 0;
     layer.vp_freeze_new = flags & 2 != 0;
     layer.locked = flags & 4 != 0;
-    if let Some(t) = group(62) {
-        let aci = t.i64();
+    if let Some(aci) = aci {
         // 0 (ByBlock) and 256 (ByLayer) aren't colours a layer can have.
         let Ok(index) = u8::try_from(aci.unsigned_abs()) else { return Value::Nil };
         if index == 0 {
@@ -1155,22 +1164,22 @@ fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
         layer.color = Color::Index(index);
         layer.on = aci > 0;
     }
-    if let Some(t) = group(420) {
-        match u32::try_from(t.i64()) {
+    if let Some(rgb) = rgb {
+        match u32::try_from(rgb) {
             Ok(rgb) if rgb <= 0xFF_FFFF => layer.color = Color::True(Rgb::from_u32(rgb)),
             _ => return Value::Nil,
         }
     }
-    if let Some(t) = group(290) {
-        layer.plot = t.i64() != 0;
+    if let Some(plot) = plot {
+        layer.plot = plot != 0;
         // As with `layer.new`, a list can't ask for a plottable Defpoints.
         if layer.plot && cadcraft_doc::Layer::never_plots(&name) {
             return Value::Nil;
         }
     }
-    if let Some(t) = group(370) {
+    if let Some(weight) = weight {
         // A layer's lineweight is Default (-3) or a standard weight, never ByLayer / ByBlock.
-        let Ok(w) = i16::try_from(t.i64()) else { return Value::Nil };
+        let Ok(w) = i16::try_from(weight) else { return Value::Nil };
         let standard = u16::try_from(w).is_ok_and(|v| cadcraft_doc::Lineweight::STANDARD.contains(&v));
         if w != -3 && !standard {
             return Value::Nil;

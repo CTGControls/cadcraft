@@ -3072,6 +3072,12 @@ fn entmake_makes_a_layer() {
         "(entmake '((0 . \"LAYER\") (2 . \"ZLW\") (70 . 0) (370 . 1)))",
         "(entmake '((0 . \"LAYER\") (2 . \"ZLW\") (70 . 0) (370 . -1)))",
         "(entmake '((0 . \"LAYER\") (2 . \"ZXD\") (70 . 0) (-3 (\"ACME\" (1000 . \"note\")))))",
+        // Text in a numeric group is not read as zero.
+        "(entmake '((0 . \"LAYER\") (2 . \"ZTXT\") (70 . \"x\")))",
+        "(entmake '((0 . \"LAYER\") (2 . \"ZTXT\") (62 . \"x\")))",
+        "(entmake '((0 . \"LAYER\") (2 . \"ZTXT\") (420 . \"x\")))",
+        "(entmake '((0 . \"LAYER\") (2 . \"ZTXT\") (290 . \"x\")))",
+        "(entmake '((0 . \"LAYER\") (2 . \"ZTXT\") (370 . \"abc\")))",
     ] {
         assert_eq!(ok(&mut s, bad), "nil", "{bad}");
     }
