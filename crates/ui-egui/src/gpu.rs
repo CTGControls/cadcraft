@@ -57,28 +57,41 @@ pub fn surface_config(vsync: Switch, low_latency: bool) -> egui_wgpu::SurfaceCon
     }
 }
 
-/// Ask the wgpu device for the largest buffer the adapter supports, not wgpu's default 256 MiB.
+/// Ask the wgpu device for [`device_limits`] of its adapter: above all its largest buffers, not
+/// wgpu's default 256 MiB.
 ///
 /// egui tessellates command previews (COPY, MOVE...) of large selections and dialog previews of a
 /// whole drawing (BEDIT's Edit Block Definition, #2291) into single vertex and index buffers that
 /// outgrow the default cap. The validation error is fatal on the desktop and leaves the web canvas
 /// black until the page is reloaded, so both apps call this on their `wgpu_setup` before eframe
 /// creates the device.
-pub fn request_adapter_buffer_limit(setup: &mut egui_wgpu::WgpuSetup) {
+pub fn request_adapter_limits(setup: &mut egui_wgpu::WgpuSetup) {
     if let egui_wgpu::WgpuSetup::CreateNew(create) = setup {
         let base = Arc::clone(&create.device_descriptor);
         create.device_descriptor = Arc::new(move |adapter| {
             let mut d = base(adapter);
-            d.required_limits = with_adapter_buffer_limit(d.required_limits, &adapter.limits());
+            d.required_limits = device_limits(d.required_limits, &adapter.limits());
             d
         });
     }
 }
 
-/// `required` with its `max_buffer_size` raised to the adapter's; never lowered, so a descriptor
-/// that already asks for more keeps it.
-fn with_adapter_buffer_limit(required: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::Limits {
-    wgpu::Limits { max_buffer_size: required.max_buffer_size.max(adapter.max_buffer_size), ..required }
+/// The limits to ask an adapter's device for, given egui-wgpu's request and the `adapter`'s own.
+///
+/// egui-wgpu asks for wgpu's default limits (WebGL2's on OpenGL) with 2D textures of 8192 pixels,
+/// and wgpu refuses the device when any limit asked for is beyond the adapter's: on a Raspberry
+/// Pi 5, Vulkan allows 15 inter-stage shader variables where the default is 16, and OpenGL 2D
+/// textures of 4096 pixels (#955). Each limit is lowered to the adapter's where the adapter's is
+/// worse. The app's pipelines stay within the lower limits (the canvas shader passes two
+/// inter-stage variables, below), and so do its largest textures: the window's surface (egui-wgpu
+/// fits it to the device's `max_texture_dimension_2d`), egui's font atlas and raster image tiles
+/// (`canvas/images.rs`), which follow the device's maximum texture side.
+///
+/// The buffer size is the adapter's largest instead: command previews (COPY, MOVE...) of large
+/// selections are tessellated by egui, whose index buffer outgrew wgpu's default 256 MiB cap, and
+/// the validation error is fatal.
+pub fn device_limits(requested: wgpu::Limits, adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits { max_buffer_size: adapter.max_buffer_size, ..requested.or_worse_values_from(adapter) }
 }
 
 /// Frame-rate cap for presenting without vsync. Nothing else paces frames then (on X11 and on
@@ -1142,14 +1155,81 @@ mod tests {
     fn device_asks_for_the_adapters_largest_buffer() {
         let default = wgpu::Limits::default();
         let adapter = wgpu::Limits { max_buffer_size: 4_294_967_292, ..wgpu::Limits::default() };
-        let limits = with_adapter_buffer_limit(default.clone(), &adapter);
+        let limits = device_limits(default.clone(), &adapter);
         assert_eq!(limits.max_buffer_size, 4_294_967_292);
         assert!(limits.max_buffer_size > 354_208_880, "the BEDIT preview buffer from the report fits");
         // Every other limit stays as the descriptor asked.
         assert_eq!(wgpu::Limits { max_buffer_size: default.max_buffer_size, ..limits }, default);
-        // An adapter with less than the descriptor asks for never lowers it.
+        // An adapter with less than the descriptor asks for is asked for what it has (#955).
         let small = wgpu::Limits { max_buffer_size: 1 << 20, ..wgpu::Limits::default() };
-        assert_eq!(with_adapter_buffer_limit(default.clone(), &small).max_buffer_size, default.max_buffer_size);
+        assert_eq!(device_limits(default, &small).max_buffer_size, 1 << 20);
+    }
+
+    /// What egui-wgpu's device descriptor asks for (`crates/egui-wgpu/src/setup.rs` in the egui
+    /// fork): wgpu's defaults, WebGL2's on OpenGL, with 2D textures of 8192 pixels.
+    fn egui_request(gl: bool) -> wgpu::Limits {
+        let base = if gl { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::default() };
+        wgpu::Limits { max_texture_dimension_2d: 8192, ..base }
+    }
+
+    /// Every limit wgpu would refuse in a request of `limits` from an adapter with `allowed`.
+    fn refused(limits: &wgpu::Limits, allowed: &wgpu::Limits) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        limits.check_limits_with_fail_fn(allowed, false, |name, _, _| names.push(name));
+        names
+    }
+
+    /// The Raspberry Pi 5's Vulkan driver allows 15 inter-stage shader variables, one fewer than
+    /// wgpu's default, which egui-wgpu asks for (#955). An adapter below the request in that limit
+    /// alone is asked for 15, and for nothing else different but the buffer size.
+    #[test]
+    fn a_vulkan_adapter_below_the_defaults_is_asked_for_what_it_has() {
+        let adapter = wgpu::Limits { max_inter_stage_shader_variables: 15, ..wgpu::Limits::default() };
+        assert_eq!(refused(&egui_request(false), &adapter), ["max_inter_stage_shader_variables"], "the request as egui-wgpu makes it");
+        let limits = device_limits(egui_request(false), &adapter);
+        assert_eq!(refused(&limits, &adapter), Vec::<&str>::new());
+        assert_eq!(limits, wgpu::Limits { max_inter_stage_shader_variables: 15, max_buffer_size: adapter.max_buffer_size, ..egui_request(false) });
+    }
+
+    /// The Pi 5's OpenGL driver: 2D textures of 4096 pixels where egui-wgpu asks for 8192.
+    #[test]
+    fn an_opengl_adapter_with_smaller_textures_is_asked_for_its_size() {
+        let adapter = wgpu::Limits { max_texture_dimension_2d: 4096, max_buffer_size: 1 << 30, ..wgpu::Limits::downlevel_webgl2_defaults() };
+        assert_eq!(refused(&egui_request(true), &adapter), ["max_texture_dimension_2d"], "the request as egui-wgpu makes it");
+        let limits = device_limits(egui_request(true), &adapter);
+        assert_eq!(refused(&limits, &adapter), Vec::<&str>::new());
+        assert_eq!(limits, wgpu::Limits { max_texture_dimension_2d: 4096, max_buffer_size: 1 << 30, ..egui_request(true) });
+    }
+
+    /// An adapter better than the request in every limit, such as a desktop GPU's, is asked for the
+    /// request unchanged (not for its own better values), except for its largest buffer.
+    #[test]
+    fn a_better_adapter_is_asked_for_the_request_and_its_largest_buffer() {
+        let adapter = wgpu::Limits::default().or_better_values_from(&wgpu::Limits {
+            max_texture_dimension_2d: 16384,
+            max_inter_stage_shader_variables: 28,
+            max_bind_groups: 8,
+            min_uniform_buffer_offset_alignment: 64,
+            min_storage_buffer_offset_alignment: 32,
+            max_buffer_size: 4 << 30,
+            ..wgpu::Limits::default()
+        });
+        for gl in [false, true] {
+            assert_eq!(device_limits(egui_request(gl), &adapter), wgpu::Limits { max_buffer_size: 4 << 30, ..egui_request(gl) }, "gl: {gl}");
+        }
+    }
+
+    /// The buffer size follows the adapter both ways: above wgpu's default 256 MiB for large
+    /// command previews, and below it where the adapter has less, so the request is still accepted.
+    #[test]
+    fn the_buffer_size_is_the_adapters() {
+        let request = egui_request(false);
+        for size in [request.max_buffer_size * 8, request.max_buffer_size / 2] {
+            let adapter = wgpu::Limits { max_buffer_size: size, ..wgpu::Limits::default() };
+            let limits = device_limits(request.clone(), &adapter);
+            assert_eq!(limits.max_buffer_size, size);
+            assert_eq!(refused(&limits, &adapter), Vec::<&str>::new(), "{size}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
