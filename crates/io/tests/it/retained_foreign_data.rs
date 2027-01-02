@@ -1,5 +1,6 @@
 //! Data of other programs that a DXF save keeps (#4059). The files are our own synthetic ones,
 //! written from the DXF Reference's group codes.
+use cadcraft_doc::EntityKind;
 use cadcraft_io::{read_dxf, write_dxf};
 use craft_dxf::Tag;
 
@@ -145,4 +146,23 @@ fn a_viewports_sun_is_written_once_under_its_handle() {
             assert_eq!(unique.len(), handles.len(), "{pointer}: {handles:?}");
         });
     }
+}
+
+#[test]
+fn a_proxy_from_another_drawing_takes_no_class_of_this_one() {
+    let class = |name: &str| format!("0\nCLASS\n1\n{name}\n2\nAcmeDb{name}\n3\nAcmeEnabler\n90\n1025\n91\n1\n280\n0\n281\n1\n");
+    let proxy =
+        "0\nACAD_PROXY_ENTITY\n5\nA1\n100\nAcDbEntity\n8\n0\n100\nAcDbProxyEntity\n90\n498\n91\n500\n93\n9\n310\nA580\n94\n0\n95\n33\n70\n0\n";
+    let source = read_dxf(file(&class("THEIRS"), "", proxy, "").as_bytes()).expect("source");
+    let mut d = read_dxf(file(&class("OURS"), "", "", "").as_bytes()).expect("destination");
+    let mut copy = source.model.iter().next().map(|e| (**e).clone()).expect("the proxy");
+    copy.handle = d.new_handle();
+    let tags = match &copy.kind {
+        EntityKind::Unknown(u) => u.tags.clone(),
+        other => panic!("not kept as read: {other:?}"),
+    };
+    d.model.push(copy);
+    // What a DWG save counts as not saved: a proxy whose class the drawing can't name.
+    assert_eq!(d.foreign.proxy_class(&tags), None);
+    assert!(section(&write_dxf(&d), "ENTITIES").iter().all(|r| r.0 != "ACAD_PROXY_ENTITY"));
 }

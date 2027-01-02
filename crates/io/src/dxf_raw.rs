@@ -753,11 +753,14 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
     if proxies || !f.objects.is_empty() || !f.entities.is_empty() || !f.records.is_empty() || !classes.is_empty() {
         // The whole table, not only the classes of kept objects: a class whose instances the
         // reader dropped (an AEC application class, say) is still the file's registration for
-        // that application, and a DWG save that omits it loses the record AutoCAD wrote.
-        // Keeping the table also keeps proxy class numbers meaningful on re-save. So a file's
-        // CLASSES is kept even when the file holds nothing else to keep.
+        // that application. So a file's CLASSES is kept even when the file holds nothing else
+        // to keep. DXF saves keep it; before 2013 the DWG writer keeps only what it needs.
         f.complete_class_table = classes.iter().filter(|(k, _, _)| *k == "CLASS").count() <= MAX_OBJECTS;
-        f.class_order = class_order;
+        // Proxy class numbers are read against the order only where the file had proxies: one
+        // brought in from another drawing numbers that drawing's classes, not these.
+        if proxies {
+            f.class_order = class_order;
+        }
     }
     for (kind, _, t) in &classes {
         if *kind == "CLASS" && (f.complete_class_table || val(t, 1).is_some_and(|n| types.contains(&up(&n)))) && f.classes.len() < MAX_OBJECTS {
@@ -3325,7 +3328,7 @@ fn kept_dictionaries(
 /// Complete source tables keep positional identities even when names repeat.
 fn proxy_class_number(f: &Foreign, numbers: &HashMap<String, i64>, old: Option<i64>) -> Option<i64> {
     if f.complete_class_table {
-        class_index(old).filter(|&i| i < f.classes.len()).and(old)
+        class_index(old).filter(|&i| i < f.class_order.len()).and(old)
     } else {
         class_index(old).and_then(|i| f.class_order.get(i)).and_then(|n| numbers.get(n).copied())
     }
