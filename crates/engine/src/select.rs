@@ -2658,15 +2658,18 @@ fn straight_band_overlap(d: &Drawing, e: &Entity, p: &cadcraft_doc::LwPolyline, 
     if lines.is_empty() {
         return false;
     }
-    // A point is on a line when it is within a rounding of the coordinates it was made from.
+    // A point is on a line when it is a few units in the last place of the line's coordinates off
+    // it, as the points of the band were made from them, not by a distance that grows with them:
+    // far from the origin that would take the diagonals inside the band for its sides.
     let on = |q: Vec2, l: &Line| {
         let run = l.b - l.a;
-        let reach = [l.a.x, l.a.y, l.b.x, l.b.y].into_iter().fold(run.len(), |m, v| m.max(v.abs())).max(1.0);
-        run.len() > 0.0 && run.cross(q - l.a).abs() / run.len() <= reach * 1e-9
+        let reach = [l.a.x, l.a.y, l.b.x, l.b.y].into_iter().fold(run.len(), |m, v| m.max(v.abs()));
+        run.len() > 0.0 && run.cross(q - l.a).abs() / run.len() <= 16.0 * f64::EPSILON * reach
     };
     band_edges(d, e, tol).iter().any(|pl| {
         pl.windows(2).any(|w| match w {
-            [a, b] => lines.iter().any(|l| on(*a, l) && on(*b, l)) && overlaps(Line::new(*a, *b)),
+            // The cheap test first: most edges are nowhere near the fence.
+            [a, b] => overlaps(Line::new(*a, *b)) && lines.iter().any(|l| on(*a, l) && on(*b, l)),
             _ => false,
         })
     })
@@ -5710,6 +5713,40 @@ mod wide_polyline_pick_tests {
         let d = pline(&[(0.0, 0.0, 0.0, 0.0), (50.0, 0.0, 0.0, 0.0)], 10.0);
         let diagonal = [Vec2::new(5.0, 4.0), Vec2::new(20.0, 1.0)];
         assert!(select_fence(&d, &Space::Model, &diagonal).is_empty());
+    }
+
+    #[test]
+    fn fence_along_the_band_far_from_the_origin_is_judged_as_at_the_origin() {
+        // The same polyline and fences as above, 1e10 along x: the diagonal is still no edge.
+        let far = 1e10;
+        let d = pline(&[(far, 0.0, 0.0, 0.0), (far + 50.0, 0.0, 0.0, 0.0)], 10.0);
+        let fence = |pts: [(f64, f64); 2]| select_fence(&d, &Space::Model, &pts.map(|(x, y)| Vec2::new(far + x, y)));
+        assert!(fence([(5.0, 4.0), (20.0, 1.0)]).is_empty(), "diagonal");
+        assert_eq!(fence([(20.0, 5.0), (30.0, 5.0)]).len(), 1, "side");
+    }
+
+    #[test]
+    fn wide_polyline_in_a_block_is_picked_on_the_edges_of_its_band() {
+        // A block reference is hit on the boundary of what it draws, its bands included.
+        let vertices = [(0.0, 0.0), (50.0, 0.0)].map(|(x, y)| PolyVertex::new(Vec2::new(x, y))).to_vec();
+        let band = LwPolyline { vertices, closed: false, const_width: 10.0, elevation: 0.0, plinegen: false };
+        let mut block = cadcraft_doc::Block::new("W");
+        block.entities.push(Entity::new(Handle(10), EntityKind::LwPolyline(band)));
+        let mut d = Drawing::new_metric();
+        d.blocks.insert("W".into(), std::sync::Arc::new(block));
+        let insert = cadcraft_doc::Insert {
+            block: "W".into(),
+            insert: cadcraft_geom::Vec3::new(100.0, 0.0, 0.0),
+            scale: cadcraft_geom::Vec3::new(1.0, 1.0, 1.0),
+            ..Default::default()
+        };
+        d.add(&Space::Model, Common::default(), EntityKind::Insert(insert)).unwrap();
+        let at = |x: f64, y: f64| pick(&d, &Space::Model, Vec2::new(x, y), 0.25);
+        assert!(at(125.0, 5.0).is_some(), "upper edge of the band");
+        assert!(at(125.0, -5.0).is_some(), "lower edge of the band");
+        assert!(at(125.0, 5.5).is_none(), "outside the band");
+        let touch = Bounds2::new(Vec2::new(120.0, 4.9), Vec2::new(130.0, 6.0));
+        assert_eq!(select_window(&d, &Space::Model, touch, true).len(), 1);
     }
 
     #[test]
