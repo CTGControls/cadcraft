@@ -57,6 +57,21 @@ fn a_users_save_asks_before_the_file_changes_and_cancel_leaves_it() {
     cleanup(&path);
 }
 
+/// An empty Enter after a typed SAVE repeats it as the user started it: the question comes again,
+/// and the file is not overwritten.
+#[test]
+fn enter_after_a_held_typed_save_asks_again() {
+    let (mut app, path) = opened("repeat", &["MLINE"]);
+    app.cmdline("SAVE");
+    assert!(app.save_loss.is_some(), "the typed save waits for an answer");
+    app.answer_save_loss(Choice::Cancel);
+
+    assert_eq!(app.cmdline(""), None);
+    assert!(app.save_loss.is_some(), "Enter asks again");
+    assert_eq!(std::fs::read(&path).unwrap(), ORIGINAL);
+    cleanup(&path);
+}
+
 #[test]
 fn save_anyway_saves_and_the_same_loss_is_not_asked_again() {
     let (mut app, path) = opened("anyway", &["MLINE"]);
