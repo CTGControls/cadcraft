@@ -231,3 +231,22 @@ fn an_unnamed_block_is_kept_under_the_generated_name() {
     let again = read_dxf(text.as_bytes()).expect("reopen");
     assert_eq!(again.block("$TD_AUDIT_GENERATED_(3EFF7)").expect("kept").entities.len(), 1);
 }
+
+/// Another program can name an ordinary block and an xref alike but for their case: the path stays
+/// the xref's, whichever comes first in the file (#5134).
+#[test]
+fn an_xref_keeps_its_path_beside_a_block_of_its_name_in_another_case() {
+    for (block, xref) in [("SITE", "site"), ("site", "SITE")] {
+        let mut d = Drawing::new_metric();
+        let mut own = Block::new(block);
+        own.entities.push(line("0"));
+        d.blocks.insert(block.into(), Arc::new(own));
+        let mut external = Block::new(xref);
+        external.xref_path = Some("site.dxf".into());
+        d.blocks.insert(xref.into(), Arc::new(external));
+        let back = roundtrip(&roundtrip(&d));
+        let paths: Vec<_> = [block, xref].iter().map(|n| back.blocks.get(*n).expect("both blocks").xref_path.as_deref()).collect();
+        assert_eq!(paths, [None, Some("site.dxf")], "{block} and the xref {xref}");
+        assert_eq!(back.blocks[block].entities.len(), 1);
+    }
+}
