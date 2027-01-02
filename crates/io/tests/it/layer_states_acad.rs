@@ -509,6 +509,7 @@ fn a_states_linetypes_take_the_drawings_spelling() {
     let mut text = join(&p);
     for round in 0..2 {
         let d = read(text.as_bytes(), "case.dxf").unwrap();
+        assert!(d.layer_states.iter().any(|s| !s.layers.is_empty()), "{round}: no layer states");
         for layer in d.layer_states.iter().flat_map(|s| &s.layers) {
             assert!(d.linetypes.iter().any(|l| l.name == layer.linetype), "{round}: {} is none of the drawing's", layer.linetype);
         }

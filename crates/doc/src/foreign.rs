@@ -218,9 +218,10 @@ pub struct Foreign {
     /// copy in [`Foreign::text_fits`] does not hold it. By entity handle.
     pub text_fit_tags: BTreeMap<Handle, String>,
 
-    /// CLASS records (groups after `0 CLASS`) of the kept objects' and entities' types.
+    /// CLASS records (groups after `0 CLASS`): the file's whole table, or only those of the kept
+    /// objects' and entities' types when it is too long to keep whole.
     pub classes: Vec<Vec<RawTag>>,
-    /// Classes retain every source position, including duplicate names.
+    /// [`Foreign::classes`] is the whole table: every source position, including duplicate names.
     pub complete_class_table: bool,
     /// Kept objects, in file order.
     pub objects: Vec<ForeignObject>,

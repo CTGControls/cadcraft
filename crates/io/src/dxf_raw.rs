@@ -754,7 +754,7 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
         // The whole table, not only the classes of kept objects: a class whose instances the
         // reader dropped (an AEC application class, say) is still the file's registration for
         // that application. So a file's CLASSES is kept even when the file holds nothing else
-        // to keep. DXF saves keep it; before 2013 the DWG writer keeps only what it needs.
+        // to keep. This is tested for DXF saves, not for DWG.
         f.complete_class_table = classes.iter().filter(|(k, _, _)| *k == "CLASS").count() <= MAX_OBJECTS;
         // Proxy class numbers are read against the order only where the file had proxies: one
         // brought in from another drawing numbers that drawing's classes, not these.
@@ -814,6 +814,7 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
         || !f.targets.is_empty()
         || !f.data_store.is_empty()
         || !f.placements.is_empty()
+        || all_entities(d).any(|e| matches!(e.kind, EntityKind::Unknown(_)))
     {
         f.version = file_version(secs);
     }
@@ -2679,9 +2680,9 @@ fn unreferenced_lone_table_style(f: &Foreign) -> Option<LoneTableStyle> {
 }
 
 /// A viewport's SUN object goes with the viewport: its owner chain ends at the modelled viewport
-/// entity, which the walk over kept objects credits only for unknown entities. Seed it alive when
-/// its owner viewport is written, so the object and the viewport's 361 pointer (in its extra
-/// groups) survive.
+/// entity, which the walk over kept objects credits only for unknown entities. Mark it written when
+/// its owner viewport is, so the object and the viewport's 361 pointer (in its extra groups)
+/// survive. This runs after that walk, so objects the sun itself owns are not kept.
 fn keep_viewport_suns(
     f: &Foreign,
     own: &HashMap<String, Option<String>>,
