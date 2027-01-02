@@ -1,5 +1,5 @@
-//! A MOVE of objects already selected on a locked layer leaves them where they are and adds no
-//! empty undo step: the preview still shows the move, but nothing changes.
+//! A MOVE of objects already selected on a locked layer leaves them out of the selection, says so
+//! and asks for objects; nothing is previewed or moved and no empty undo step is added.
 
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::{EntityKind, Handle};
@@ -26,14 +26,14 @@ fn pickfirst_move_of_a_locked_object_leaves_geometry_and_undo_unchanged() {
     let undo = s.state().unwrap().undo.len();
 
     s.cmdline("move").unwrap();
-    s.cmdline("0,0").unwrap();
-    // The preview still shows the locked line moving with the cursor.
+    assert!(s.log.iter().any(|m| m == "1 was on a locked layer."), "{:?}", s.log);
+    assert!(s.selection().is_empty());
+    assert!(s.prompt_text().contains("Select objects"), "{}", s.prompt_text());
+    // No moved copy of the locked line follows the cursor.
     let preview = s.preview(Vec2::new(10.0, 0.0));
-    assert!(
-        preview.iter().any(|e| matches!(&e.kind, EntityKind::Line(l) if (l.a.x, l.a.y, l.b.x, l.b.y) == (10.0, 0.0, 20.0, 0.0))),
-        "preview: {preview:?}"
-    );
-    s.cmdline("10,0").unwrap();
+    assert!(!preview.iter().any(|e| matches!(e.kind, EntityKind::Line(_))), "preview: {preview:?}");
+    // Enter with nothing selected ends the command.
+    s.cmdline("").unwrap();
     assert!(s.running.is_none(), "{}", s.prompt_text());
 
     assert_eq!(line_ends(&s, h), ((0.0, 0.0), (10.0, 0.0)), "the locked line stays put");
