@@ -303,11 +303,12 @@ pub fn styled_loops_preserving_arcs(h: &Hatch, tol: f64) -> Option<(Vec<(usize, 
 const LOOP_PASSES: usize = 3 * MAX_PROBE_HEIGHTS;
 
 /// Whether sampling the loops of `h` at `tol` and finding their [`nesting_depths`] visits at most about `max_work` vertices.
-/// The points are counted from the arcs, without sampling them. Exact copies of a loop count once.
+/// The points are counted from the arcs, without sampling them. Exact copies of a loop count once, and finding
+/// them costs one unit per vertex.
 pub fn nesting_work_within(h: &Hatch, tol: f64, max_work: usize) -> bool {
     let fits = |loops: usize, points: usize| points.saturating_mul(loops.saturating_add(LOOP_PASSES)) <= max_work;
-    // Finding the copies reads every vertex.
-    if !fits(0, h.loops.iter().map(|l| l.vertices.len()).sum()) {
+    // Finding the copies reads every vertex once, and nothing else is charged for them.
+    if h.loops.iter().fold(0_usize, |n, l| n.saturating_add(l.vertices.len())) > max_work {
         return false;
     }
     let (mut loops, mut points) = (0_usize, 0_usize);
