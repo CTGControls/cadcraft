@@ -25,6 +25,19 @@ fn a_lisp_command_runs_before_the_dialog_its_alias_opens() {
 }
 
 #[test]
+fn a_dotted_name_takes_the_app_route_of_the_built_in_command() {
+    let mut app = CadApp::new(Session::new(), Services::default());
+    app.cmdline("_.LAYER");
+    assert_eq!(app.ui.dialog.as_deref(), Some("layers"));
+    // `.` asks for the built-in command, so a routine named like its alias does not take it.
+    app.ui.dialog = None;
+    app.session.cmdline("(defun c:la () (command \"_.CIRCLE\" '(0 0) 5) (princ))").unwrap();
+    app.cmdline(".LA");
+    assert_eq!(app.ui.dialog.as_deref(), Some("layers"));
+    assert_eq!(circles(&app), 0);
+}
+
+#[test]
 fn starting_a_command_by_name_again_runs_the_lisp_command_too() {
     // The right-click Repeat starts `last_command` through `CadApp::start`, which skips the
     // command line: it must apply the same rule.

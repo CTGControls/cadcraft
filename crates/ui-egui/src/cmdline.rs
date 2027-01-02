@@ -254,7 +254,7 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
     for (alias, c, user) in alias_matches {
         if seen_ids.insert(c.id) || user {
             out.push(Suggestion {
-                id: completion(c.id, alias),
+                id: completion(c.id, &alias),
                 display: format!("{} ({})", alias.to_uppercase(), c.id.to_ascii_uppercase()),
                 label: c.label,
             });

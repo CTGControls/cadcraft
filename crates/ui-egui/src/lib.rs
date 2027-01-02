@@ -1029,9 +1029,10 @@ impl CadApp {
             // A name typed with the Greek keyboard layout active (ΨΛΟΣΕ for CLOSE) is the Latin name's
             // keys, unless it is a command of its own, as it is when the engine starts it: the
             // interface's own commands answer to it too (CLOSE asks about unsaved changes).
-            // `_` marks the English name. `_ui.name` stays as typed: it asks for the drawing's routine
-            // of that name, not the app's command.
-            let command = match first.trim_start_matches('_') {
+            // `_` marks the English name and `.` the built-in command, as in the engine; `-` stays, as
+            // it asks for the command-line form. `_ui.name` stays as typed: it asks for the drawing's
+            // routine of that name, not the app's command.
+            let command = match first.trim_start_matches(['_', '.']) {
                 bare if bare.to_ascii_lowercase().starts_with("ui.") => first,
                 bare => bare,
             };
@@ -1040,7 +1041,10 @@ impl CadApp {
                 .unwrap_or_else(|| command.to_ascii_lowercase());
             // A command the drawing's LISP defines beats an alias of its name, here as in the engine:
             // the interface's dialogs and the clipboard must not take the alias first.
-            let lisp_wins = !first.starts_with('\'') && !app_owns_name(&name.to_ascii_lowercase()) && self.session.lisp_command_beats_alias(&name);
+            // A `.` is no longer in `name`, so it is read from what was typed.
+            let built_in = first.trim_start_matches('_').starts_with('.');
+            let lisp_wins =
+                !first.starts_with('\'') && !built_in && !app_owns_name(&name.to_ascii_lowercase()) && self.session.lisp_command_beats_alias(&name);
             // A typed command drops a paste still waiting for the clipboard (a typed paste is held anew below).
             if !first.is_empty() && !self.paste.running {
                 self.paste.cancel();
