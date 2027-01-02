@@ -481,7 +481,9 @@ fn read_budgeted(
     if own_seed.is_some() {
         let spaces = d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter()));
         let kept = spaces.chain(d.blocks.values().flat_map(|b| b.entities.iter())).map(|e| e.handle.0);
-        d.handseed = kept.filter(|h| *h < cadcraft_doc::HANDLE_LIMIT).map(|h| h + 1).fold(first_seed, u64::max);
+        let seed = kept.filter(|h| *h < cadcraft_doc::HANDLE_LIMIT).map(|h| h + 1).fold(first_seed, u64::max);
+        // The handle floor goes down too, or the next new object would start above those records.
+        d.settle_handseed(seed);
     }
     // Keep handles unique against the header's seed.
     let seed = d.header.str("HANDSEED", "");

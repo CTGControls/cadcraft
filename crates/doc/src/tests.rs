@@ -1200,6 +1200,22 @@ fn a_detached_copy_keeps_its_own_floor() {
 }
 
 /// Several spellings of one DIM field apply once, the last in the map's order, and none is rejected.
+/// A drawing just read may bring its seed down; one with an undo copy may not (#1177, #4010).
+#[test]
+fn the_seed_settles_lower_only_while_no_copy_shares_the_floor() {
+    let mut d = Drawing::new_metric();
+    let start = d.handseed;
+    d.bump_handseed(Handle(start + 100));
+    d.settle_handseed(start);
+    assert_eq!(d.new_handle(), Handle(start));
+
+    let undo = d.clone();
+    let given = d.new_handle();
+    let mut back = undo.clone();
+    back.settle_handseed(start);
+    assert!(back.new_handle().0 > given.0);
+}
+
 #[test]
 fn dim_style_spellings_of_one_field_apply_once() {
     let mut st = DimStyle::default();

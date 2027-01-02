@@ -436,6 +436,18 @@ impl Drawing {
         }
     }
 
+    /// Set the next handle of a drawing that has no copies yet to `seed`, moving the floor with
+    /// it, so a reader can bring the seed back down after following records it does not keep
+    /// (#1177). The caller makes sure that no object holds a handle at or above `seed`.
+    ///
+    /// Nothing happens while a copy shares the floor (an undo step): it may name handles above
+    /// `seed`, and they must not be given out again (#4010).
+    pub fn settle_handseed(&mut self, seed: u64) {
+        let Some(reached) = std::sync::Arc::get_mut(&mut self.handle_floor.reached) else { return };
+        *reached.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner) = (self.handle_floor.pass, seed);
+        self.handseed = seed;
+    }
+
     /// The first layer named `name`, without case.
     pub fn layer(&self, name: &str) -> Option<&Layer> {
         self.layers.by_name(name)
