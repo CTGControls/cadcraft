@@ -3095,8 +3095,9 @@ fn own_handle_at(tags: &[Tag]) -> Option<usize> {
 /// ([`Foreign::handles`]): each record's own handle and every group that points at it. A role gets
 /// its handle back only when one handle of the file and one written record have it, and only while
 /// no other record has that handle, so none is written twice. Records are matched by the names the
-/// file had (`renames`); a block `d` doesn't hold is one the writer generated, and keeps its new
-/// handle. `reserved`: handles of records not in `tags` yet. Returns the changes, new to old.
+/// file had (`renames`); a block `d` doesn't hold (a table's `*T`, an arrowhead) is made again on
+/// save, and takes the file's handle for its name; a new layout's block keeps its new handle.
+/// `reserved`: handles of records not in `tags` yet. Returns the changes, new to old.
 fn restore_handles(
     tags: &mut [Tag],
     d: &Drawing,

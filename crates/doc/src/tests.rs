@@ -1199,7 +1199,6 @@ fn a_detached_copy_keeps_its_own_floor() {
     assert_eq!(d.next_handle(), mine);
 }
 
-/// Several spellings of one DIM field apply once, the last in the map's order, and none is rejected.
 /// A drawing just read may bring its seed down; one with an undo copy may not (#1177, #4010).
 #[test]
 fn the_seed_settles_lower_only_while_no_copy_shares_the_floor() {
@@ -1216,6 +1215,7 @@ fn the_seed_settles_lower_only_while_no_copy_shares_the_floor() {
     assert!(back.new_handle().0 > given.0);
 }
 
+/// Several spellings of one DIM field apply once, the last in the map's order, and none is rejected.
 #[test]
 fn dim_style_spellings_of_one_field_apply_once() {
     let mut st = DimStyle::default();
