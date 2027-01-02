@@ -18,12 +18,32 @@ fn app() -> CadApp {
     CadApp::new(Session::new(), Services::default())
 }
 
-fn temp_dir(name: &str) -> PathBuf {
+/// A folder of a test's own, removed when the test ends, also when an assertion fails.
+struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_dir(name: &str) -> TempDir {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     // The process id keeps two runs of this binary on one target folder apart.
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let dir = root.join(format!("{name}-{}", std::process::id()));
+    // What an earlier process with this id left behind (a killed run) is cleared; the folder
+    // itself is then made exclusively.
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    TempDir(dir)
 }
 
 #[test]
@@ -101,7 +121,6 @@ fn profiles_are_added_switched_renamed_deleted_exported_and_imported() {
     // Reset puts a profile back to the defaults.
     b.run("options.profile", json!({"action": "reset"})).unwrap();
     assert_eq!(b.session.settings.pickbox, 3.0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -247,7 +266,6 @@ fn profile_files_stay_in_the_folders_automation_was_given() {
     });
     assert!(!outside.join("office.json").exists(), "nothing written outside");
     assert_eq!(a.profiles.names().len(), 2, "only the file inside was read");
-    let _ = (std::fs::remove_dir_all(&inside), std::fs::remove_dir_all(&outside));
 }
 
 #[test]
@@ -395,7 +413,6 @@ fn importing_drops_a_question_about_another_profile() {
         let imported = h.state().profiles.names().last().unwrap().clone();
         assert!(h.get_by_label(&imported).accesskit_node().is_focused(), "{asks}: the keyboard is on {imported}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -463,5 +480,4 @@ fn the_profiles_tab_drives_every_action() {
     assert_eq!(h.state().profiles.current, FIRST);
     let unnamed = h.unnamed_widgets();
     assert!(unnamed.is_empty(), "unnamed controls: {unnamed:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
