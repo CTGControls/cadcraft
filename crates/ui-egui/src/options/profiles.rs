@@ -371,7 +371,8 @@ pub fn run(app: &mut CadApp, p: &Value) -> Result<Value, String> {
                 super::run_json(app, &json!({ "reset": true }))?;
                 super::reset_safety();
             } else {
-                app.profiles.saved.insert(name, json!({}));
+                // Named, or the template in use would stay when the profile is made current.
+                app.profiles.saved.insert(name, json!({ "QNEWTEMPLATE": "" }));
             }
         }
         "export" => {

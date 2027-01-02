@@ -297,7 +297,7 @@ fn a_profile_that_is_not_current_is_copied_and_reset_by_itself() {
     let mut a = app();
     a.run("options", json!({"PICKBOX": 7})).unwrap();
     a.run("options.profile", json!({"action": "add", "name": "Night"})).unwrap();
-    a.run("options", json!({"PICKBOX": 5})).unwrap();
+    a.run("options", json!({"PICKBOX": 5, "QNEWTEMPLATE": "/home/me/mine.dwt"})).unwrap();
     a.ui.dialog = Some("options:profiles".into());
     let mut h = harness(a);
     let pick_box = |h: &mut Harness<'static, CadApp>| {
@@ -321,6 +321,9 @@ fn a_profile_that_is_not_current_is_copied_and_reset_by_itself() {
     click(&mut h, "Reset Profile");
     assert_eq!(pick_box(&mut h), None, "all defaults");
     assert_eq!(h.state().session.settings.pickbox, 5.0);
+    // The defaults have no template: the one of the profile left is not taken over.
+    click(&mut h, "Set Current");
+    assert_eq!(h.state_mut().run("options", json!({})).unwrap()["QNEWTEMPLATE"], "");
 }
 
 /// A name the command refuses can be typed on, and the shown name of the first profile is not
