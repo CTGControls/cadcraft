@@ -3071,6 +3071,7 @@ fn entmake_makes_a_layer() {
         "(entmake '((0 . \"LAYER\") (2 . 5) (70 . 0)))",
         "(entmake '((0 . \"LAYER\") (2 . \"ZLW\") (70 . 0) (370 . 1)))",
         "(entmake '((0 . \"LAYER\") (2 . \"ZLW\") (70 . 0) (370 . -1)))",
+        "(entmake '((0 . \"LAYER\") (2 . \"ZXD\") (70 . 0) (-3 (\"ACME\" (1000 . \"note\")))))",
     ] {
         assert_eq!(ok(&mut s, bad), "nil", "{bad}");
     }

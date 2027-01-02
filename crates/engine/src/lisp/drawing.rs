@@ -1129,7 +1129,8 @@ pub fn entmake(ctx: &mut Ctx<'_>, a: Vec<Value>) -> Result<Flow, LispError> {
 /// `entmake` of a LAYER list: 2 name, 70 flags (1 frozen, 2 frozen in new viewports, 4 locked),
 /// 62 colour (negative: the layer is off), 420 true colour, 6 linetype, 290 plot flag, 370
 /// lineweight. The list when the layer is made; nil, and no layer, when the name is missing,
-/// invalid or already in use, the linetype isn't loaded, or the colour isn't 1 to 255.
+/// invalid or already in use, the linetype isn't loaded, the colour isn't 1 to 255, or a `-3`
+/// group holds data (there is nowhere to keep it).
 fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
     use cadcraft_color::{Color, Rgb};
     let group = |code: i32| tags.iter().find(|t| t.code == code);
@@ -1171,6 +1172,10 @@ fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
             return Value::Nil;
         }
         layer.lineweight = cadcraft_doc::Lineweight::from_dxf(w);
+    }
+    // A layer has nowhere to keep xdata, so a list that brings some is refused, not stripped.
+    if !xdata_from_list(list, &[]).is_ok_and(|x| x.is_none_or(|x| x.is_empty())) {
+        return Value::Nil;
     }
     let Ok(d) = ctx.s.doc_mut() else { return Value::Nil };
     if d.layers.colliding(&name).is_some() {
