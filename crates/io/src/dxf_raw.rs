@@ -3121,7 +3121,9 @@ fn restore_handles(
         .values()
         .filter_map(|b| Some((up(renames.user.get(&up(&b.name)).or_else(|| renames.dim.get(&up(&b.name)))?), up(&b.name))))
         .collect();
-    // The name the file had for the block written as `name`, when the drawing holds it.
+    // The name the file had for the block written as `name`; none for a new layout's block. A
+    // block the drawing doesn't hold (a table's `*T`, an arrowhead) is made again on save under
+    // the same name, and takes back the handle [`crate::dxf_write::file_handles`] holds for it.
     let file_block = |name: &str| -> Option<String> {
         if name == "*MODEL_SPACE" {
             return Some(name.to_string());
@@ -3129,8 +3131,7 @@ fn restore_handles(
         if let Some(source) = renames.paper.get(name) {
             return source.clone();
         }
-        let source = source_of.get(name).map_or(name, String::as_str);
-        d.block(source).map(|_| source.to_string())
+        Some(source_of.get(name).map_or(name, String::as_str).to_string())
     };
     // Each role's one written handle (`None`: several).
     let mut written: HashMap<ForeignKey, Option<u64>> = HashMap::new();
