@@ -218,10 +218,16 @@ fn apply(s: &mut Session, hs: &[Handle], o: &FrameOptions) -> Result<(Vec<Handle
     Ok((made, ignored))
 }
 
+/// Whether the whole of a frame is at numbers that can be told.
 fn drawable(k: &EntityKind) -> bool {
+    let round = |c: Vec2, radius: f64| (c.x.abs() + radius).is_finite() && (c.y.abs() + radius).is_finite();
     match k {
-        EntityKind::Circle(c) => c.radius.is_finite(),
-        EntityKind::LwPolyline(p) => p.vertices.iter().all(|v| v.p.is_finite()),
+        EntityKind::Circle(c) => round(c.center.xy(), c.radius),
+        // The ends of a slot are half circles over the side between two vertices.
+        EntityKind::LwPolyline(p) => p.vertices.iter().zip(p.vertices.iter().cycle().skip(1)).all(|(a, b)| {
+            let half = (b.p - a.p) * 0.5;
+            a.p.is_finite() && (a.bulge == 0.0 || round(a.p + half, half.x.hypot(half.y)))
+        }),
         _ => false,
     }
 }

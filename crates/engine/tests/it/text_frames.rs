@@ -113,7 +113,7 @@ fn every_kind_of_text_lies_inside_every_shape_with_the_gap_asked_for() {
         t.backwards = true;
     });
     let lines = made(&mut s, "mtext", json!({"at": [40, 40], "height": 2.5, "rotation": 15, "text": "one\\Ptwo and more\\Pg"}));
-    let tag = made(&mut s, "attdef", json!({"at": [90, 0], "height": 2.5, "tag": "ROOM", "value": "a much longer value"}));
+    let tag = made(&mut s, "attdef", json!({"at": [90, 0], "height": 2.5, "tag": "ROOM", "default": "a much longer value"}));
     let all = [plain, turned, aligned, flipped, lines, tag];
     for shape in SHAPES {
         let tight = framed(&mut s, &all, json!({"shape": shape, "offset": 0}));
@@ -125,8 +125,9 @@ fn every_kind_of_text_lies_inside_every_shape_with_the_gap_asked_for() {
         }
     }
     // The tag is what an attribute definition shows, not its longer value.
-    let (short, long) = (framed(&mut s, &[tag], json!({"shape": "rectangle"}))[0], framed(&mut s, &[lines], json!({"shape": "rectangle"}))[0]);
-    assert!(size(&s, short, 0.0).x < size(&s, long, 15.0).x);
+    let room = text(&mut s, [90.0, 20.0], 2.5, 0.0, "ROOM");
+    let f = framed(&mut s, &[tag, room], json!({"shape": "rectangle"}));
+    assert!(size(&s, f[0], 0.0).dist(size(&s, f[1], 0.0)) < 1e-9);
 }
 
 #[test]
@@ -340,6 +341,24 @@ fn a_gap_that_is_taken_can_be_drawn_with_every_answer_after_it() {
             let EntityKind::Text(t) = &mut e.kind else { panic!() };
             (t.insert.x, t.height) = (x, height);
         });
+    }
+    // What is drawn ends before the largest number: its extents can be told.
+    for shape in SHAPES {
+        for tenths in 80..110 {
+            let p = json!({"handles": [small.hex(), large.hex()], "offset": f64::from(tenths) / 10.0, "shape": shape, "size": "constant"});
+            let Ok(v) = s.execute("tcircle", &p) else { continue };
+            for h in v["handles"].as_array().unwrap() {
+                let ends = match &entity(&s, Handle::parse_hex(h.as_str().unwrap()).unwrap()).kind {
+                    EntityKind::Circle(c) => vec![c.center.x + c.radius, c.center.x - c.radius],
+                    EntityKind::LwPolyline(p) => {
+                        let (right, top) = p.vertices.iter().fold((0.0, 0.0), |(x, y): (f64, f64), v| (x.max(v.p.x), y.max(v.p.y)));
+                        vec![right + if shape == "slot" { top } else { 0.0 }]
+                    }
+                    k => panic!("{k:?}"),
+                };
+                assert!(ends.iter().all(|x| x.is_finite()), "{shape} {tenths}/10: {ends:?}");
+            }
+        }
     }
     let (mut taken, mut refused) = (0, 0);
     for tenths in 80..110 {
