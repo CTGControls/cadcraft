@@ -545,10 +545,12 @@ impl Tracker {
         }
         // 1. Two paths crossing.
         let mut best: Option<(f64, Track)> = None;
-        // A crossing ortho would not keep must not outrank one it would.
+        // A crossing ortho would not keep must not outrank one it would, and none holds the
+        // cursor at the base point, which every ortho direction passes.
         let ortho = cfg.ortho.zip(base).filter(|(dir, _)| *dir != Vec2::ZERO);
         let offer = |dd: f64, t: Track, best: &mut Option<(f64, Track)>| {
-            if t.point.is_finite() && !ortho.is_some_and(|(dir, b)| leaves_ortho(&t, b, dir)) && best.as_ref().is_none_or(|(bd, _)| dd < *bd) {
+            let refused = ortho.is_some_and(|(dir, b)| t.point.dist(b) <= tol || leaves_ortho(&t, b, dir));
+            if t.point.is_finite() && !refused && best.as_ref().is_none_or(|(bd, _)| dd < *bd) {
                 *best = Some((dd, t));
             }
         };
