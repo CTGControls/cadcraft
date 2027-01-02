@@ -126,8 +126,10 @@ fn every_kind_of_text_lies_inside_every_shape_with_the_gap_asked_for() {
     }
     // The tag is what an attribute definition shows, not its longer value.
     let room = text(&mut s, [90.0, 20.0], 2.5, 0.0, "ROOM");
-    let f = framed(&mut s, &[tag, room], json!({"shape": "rectangle"}));
+    let longer = text(&mut s, [90.0, 40.0], 2.5, 0.0, "a much longer value");
+    let f = framed(&mut s, &[tag, room, longer], json!({"shape": "rectangle"}));
     assert!(size(&s, f[0], 0.0).dist(size(&s, f[1], 0.0)) < 1e-9);
+    assert!(size(&s, f[2], 0.0).x > size(&s, f[0], 0.0).x + 1.0, "the default would make a wider frame");
 }
 
 #[test]
@@ -206,6 +208,9 @@ fn what_has_no_text_to_frame_is_counted_and_alone_refused() {
         json!({"handles": [word.hex()], "shape": "star"}),
         json!({"handles": [word.hex()], "size": "small"}),
         json!({"handles": [word.hex()], "same": "depth"}),
+        json!({"handles": [word.hex()], "shape": 5}),
+        json!({"handles": [word.hex()], "size": true}),
+        json!({"handles": [word.hex()], "same": 1}),
     ] {
         assert!(s.execute("tcircle", &p).is_err(), "{p}");
     }
@@ -304,11 +309,15 @@ fn an_annotative_text_is_framed_at_the_size_it_is_drawn() {
     let plain = size(&s, f, 0.0);
     s.execute("setvar", &json!({"name": "CANNOSCALE", "value": "1:10"})).unwrap();
     let scale = s.doc().unwrap().current_anno_scale();
-    assert!(scale.factor() > 1.0, "{scale:?}");
+    let factor = scale.factor();
+    assert!(factor > 1.0, "{scale:?}");
     change(&mut s, h, |e| e.common.anno_scales = vec![scale]);
     let f = framed(&mut s, &[h], json!({"shape": "rectangle"}))[0];
     let scaled = size(&s, f, 0.0);
-    assert!(scaled.x > plain.x * 2.0 && scaled.y > plain.y * 2.0, "{plain:?} {scaled:?}");
+    assert!(
+        (scaled.x - plain.x * factor).abs() < 1e-6 * scaled.x && (scaled.y - plain.y * factor).abs() < 1e-6 * scaled.y,
+        "{plain:?} {scaled:?} {factor}"
+    );
 }
 
 /// The letters of a vertical style stand below each other, and the frame is round the column.
