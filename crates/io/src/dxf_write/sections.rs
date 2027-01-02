@@ -98,8 +98,10 @@ fn write_tables(w: &mut W, plan: TableWritePlan<'_>) -> (HashMap<String, String>
         let h = record_head(w, "STYLE", &th, "AcDbTextStyleTableRecord");
         cx.styles.entry(s.name.to_ascii_uppercase()).or_insert(h);
         w.s(2, &s.name);
-        // 70 bit 4: vertical; 71 bits 2/4: backwards / upside down.
-        w.i(70, if s.vertical { 4 } else { 0 });
+        // 70 bit 4: vertical; 16 | 32: an xref's style (`xref|name`), externally dependent and
+        // resolved; 71 bits 2/4: backwards / upside down.
+        let xref = if crate::dxf_xref::dependent(&s.name) { 48 } else { 0 };
+        w.i(70, if s.vertical { 4 } else { 0 } | xref);
         w.f(40, s.height);
         w.f(41, s.width_factor);
         w.f(50, s.oblique.to_degrees());

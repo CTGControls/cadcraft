@@ -128,6 +128,15 @@ fn an_xref_style_a_linetype_element_references_is_saved() {
         assert_eq!(lt.pattern.first().and_then(|e| e.style.as_deref()), Some("SITE|Notes"), "{what}");
     };
     check(&roundtrip(&d), "dxf");
+    // DXF Reference, STYLE group 70: 16 = externally dependent on an xref, 32 = with 16, resolved.
+    let tags = parse_ascii(&write_dxf(&d)).expect("parse");
+    let flags = sections(&tags)
+        .iter()
+        .filter(|s| s.name == "TABLES")
+        .flat_map(|s| records(&s.tags))
+        .find(|(k, t)| k == "STYLE" && t.iter().any(|x| x.code == 2 && x.str() == "SITE|Notes"))
+        .and_then(|(_, t)| t.iter().find(|x| x.code == 70).map(Tag::i64));
+    assert_eq!(flags, Some(16 | 32), "the element style is written as xref-dependent");
     let dwg = cadcraft_io::write(&d, "x.dwg").unwrap();
     check(&cadcraft_io::read(&dwg, "x.dwg").unwrap(), "dwg");
 }

@@ -2,10 +2,11 @@
 //! (8 for an overlay) whose group 1 holds the referenced drawing's path, with no objects; its
 //! objects come from that drawing when the host is opened. Symbols that came with a loaded xref
 //! (styles, blocks and linetypes named `xref|name`) belong to the referenced drawing and are not
-//! written as the host's own. Its layers are: their colour, freeze and the other settings made in
-//! the host are the host's (AutoCAD's VISRETAIN = 1), written as xref-dependent LAYER records
-//! (group 70 bits 16 and 32, DXF Reference) with the linetypes they use, and kept when the xref
-//! loads again.
+//! written as the host's own, with these exceptions. Its layers are written: their colour, freeze
+//! and the other settings made in the host are the host's (AutoCAD's VISRETAIN = 1), and are kept
+//! when the xref loads again. So are the linetypes that layers and objects use, and the text
+//! styles that those linetypes' elements use. All of these are written as xref-dependent records
+//! (group 70 bits 16 and 32, DXF Reference).
 
 use std::sync::Arc;
 
@@ -16,8 +17,9 @@ pub(crate) fn dependent(name: &str) -> bool {
     cadcraft_doc::foreign::xref_dependent(name)
 }
 
-/// The drawing as it is saved: xref blocks emptied, xref-dependent symbols other than layers and
-/// their linetypes dropped. `None` when the drawing has neither (it is saved as it is).
+/// The drawing as it is saved: xref blocks emptied, xref-dependent symbols dropped except layers,
+/// the linetypes that layers and objects use and those linetypes' element text styles. `None` when
+/// the drawing has no xref blocks or dependent symbols (it is saved as it is).
 pub(crate) fn saved_view(d: &Drawing) -> Option<Drawing> {
     let has = d.blocks.values().any(|b| b.xref_path.is_some() || dependent(&b.name))
         || d.linetypes.iter().any(|l| dependent(&l.name))
