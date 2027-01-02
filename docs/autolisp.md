@@ -233,6 +233,15 @@ radians), or a value that isn't finite; a number in group 2, 3 or 4 or
 text in a numeric group; a `-3` group that is bad or names an application other than `ACAD` and
 `AcadAnnotative`; and a drawing that holds 100,000 text styles.
 
+`entmake` of a LAYER list adds a layer and returns the list: 2 name, 70 flags (1 frozen, 2 frozen
+in new viewports, 4 locked), 62 colour (1 to 255; negative makes the layer off), 420 true colour
+(it replaces the colour of group 62), 6 linetype, 290 plot flag (0 does not plot) and 370
+lineweight (a standard one, or -3 for Default). Only group 2 is required; a layer made without the
+others is on, thawed, unlocked, plotted, colour 7, Continuous, Default lineweight. It returns nil
+and makes no layer for a name that is missing, not text, invalid or already in use (any case); a
+colour of 0 or beyond ±255, or a true colour outside 0 to 16777215; a linetype the drawing doesn't
+have, or ByLayer or ByBlock; and any other lineweight. An existing layer is not changed.
+
 An INSERT in the drawing (not one inside a block definition) has its attributes as records
 after it, and `entnext` reaches them: from the block reference to its first ATTRIB, from an
 ATTRIB to the next, and from the last one to the SEQEND (group `-2`, its reference's name), then
@@ -271,7 +280,7 @@ whose angle it knows (a view it made with `entmake`, say). Other records are lis
 name of its own (from `7F00000000000000` up). The names of table records, blocks, the named
 object dictionary and its dictionaries' entries stay the same while the drawing is open, also
 when it changes; an object deeper down (an entry of a dictionary inside those) keeps its name
-only until the drawing changes, after which the old name finds nothing. These lists are read-only for now: `entmod` doesn't take them, and `entmake` takes only a STYLE list (above), not another table record.
+only until the drawing changes, after which the old name finds nothing. These lists are read-only for now: `entmod` doesn't take them, and `entmake` takes only STYLE and LAYER lists (above), not another table record.
 
 ## Testing against the corpus
 
