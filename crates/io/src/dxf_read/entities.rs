@@ -1002,7 +1002,7 @@ pub(super) fn insert_attribs(recs: &[(String, &[Tag])], i: &mut usize, left_tilt
             let tt = T(t2);
             // A multiline attribute has its text as embedded MTEXT after its own groups.
             let (own, embedded) = split_embedded(t2);
-            let mut multiline = multiline_attrib(embedded, &common(&tt));
+            let mut multiline = multiline_attrib(embedded, own);
             let text_groups = attrib_text_groups(own, multiline.is_some());
             let own = T(own);
             let mut text = text_from(&T(&text_groups), true);

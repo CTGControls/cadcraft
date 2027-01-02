@@ -58,9 +58,12 @@ pub(super) fn attrib_text_groups(own: &[Tag], multiline: bool) -> Cow<'_, [Tag]>
     Cow::Owned(text.iter().chain(attrib.iter().filter(|t| !matches!(t.code, 71 | 72 | 73 | 11 | 21 | 31))).cloned().collect())
 }
 
-/// A multiline attribute's text, from the MTEXT groups embedded in it.
-pub(super) fn multiline_attrib(embedded: Option<&[Tag]>, c: &Common) -> Option<MultilineAttrib> {
-    let mtext = mtext_from(embedded.filter(|e| !e.is_empty())?, c);
+/// A multiline attribute's text, from the MTEXT groups embedded in it. It is turned round by the
+/// attribute's own extrusion (`own` is the attribute's groups before the embedded ones, see
+/// [`own_extrusion`]), as its single-line text is, not by an application's.
+pub(super) fn multiline_attrib(embedded: Option<&[Tag]>, own: &[Tag]) -> Option<MultilineAttrib> {
+    let c = Common { extrusion: own_extrusion(own), ..Common::default() };
+    let mtext = mtext_from(embedded.filter(|e| !e.is_empty())?, &c);
     let read_as = cadcraft_fonts::plain_mtext(&mtext.contents);
     Some(MultilineAttrib { mtext, read_as, single_line: None })
 }
@@ -299,7 +302,7 @@ pub(super) fn flatten_tilted(text: &mut Text, t: &T) -> bool {
 pub(super) fn attdef(tags: &[Tag], c: &mut Common) -> Attrib {
     // A multiline definition has its text as embedded MTEXT after its own groups.
     let (own, embedded) = split_embedded(tags);
-    let mut multiline = multiline_attrib(embedded, c);
+    let mut multiline = multiline_attrib(embedded, own);
     let text_groups = attrib_text_groups(own, multiline.is_some());
     let own = T(own);
     let mut text = text_from(&T(&text_groups), true);

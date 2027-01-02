@@ -563,10 +563,28 @@ fn an_application_extrusion_does_not_tilt_the_attribute() {
         let src = stored_line_fixture().replacen("71 2\n72 1\n11 5", &format!("71 2\n102 {{ACME_APP\n{app}\n102 }}\n72 1\n11 5"), 1);
         let d = read_dxf(dxf(&src).as_bytes()).unwrap();
         assert_eq!(saved_line_and_point(&save(&d)), ("FIRST".to_string(), AS_READ), "{app}");
-        // And it does not move the text the point is kept beside.
+        // And it does not move the text the point is kept beside, nor turn the embedded text round.
         let plain = read_dxf(dxf(&stored_line_fixture()).as_bytes()).unwrap();
         let text = |d: &Drawing| reference(d).attribs[0].text.clone();
         assert_eq!(text(&d), text(&plain), "{app}");
+    }
+}
+
+#[test]
+fn an_application_extrusion_does_not_turn_the_embedded_text_round() {
+    // The same for the embedded MTEXT of an attribute and of a definition: their own extrusion
+    // decides, not an application's `230 -1`.
+    let plain = read_dxf(dxf(&stored_line_fixture()).as_bytes()).unwrap();
+    let attrib = stored_line_fixture().replacen("71 2\n72 1\n11 5", "71 2\n102 {ACME_APP\n230 -1\n102 }\n72 1\n11 5", 1);
+    let definition_src = stored_line_fixture().replacen("71 4\n72 0\n11 10", "71 4\n102 {ACME_APP\n230 -1\n102 }\n72 0\n11 10", 1);
+    assert_ne!(attrib, definition_src);
+    for src in [attrib, definition_src] {
+        let d = read_dxf(dxf(&src).as_bytes()).unwrap();
+        assert_eq!(reference(&d).attribs[0].multiline, reference(&plain).attribs[0].multiline);
+        assert_eq!(definition(&d).multiline, definition(&plain).multiline);
+        assert_eq!(reference(&d).attribs[0].text, reference(&plain).attribs[0].text);
+        assert_eq!(definition(&d).text, definition(&plain).text);
+        assert_eq!(saved_line_and_point(&save(&d)), ("FIRST".to_string(), AS_READ));
     }
 }
 
