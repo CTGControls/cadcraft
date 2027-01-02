@@ -72,10 +72,7 @@ pub(super) fn profiles(app: &CadApp, ui: &mut egui::Ui, action: &mut Option<Acti
     // The profile a question was about can be renamed or deleted by automation meanwhile.
     if st.selected.as_ref().is_some_and(|s| !names.contains(s)) {
         st.selected = None;
-        if !matches!(st.ask, None | Some(Ask::New(_))) {
-            st.ask = None;
-            st.focus_list = true;
-        }
+        drop_question(&mut st);
     }
     let sel = st.selected.clone().filter(|s| names.contains(s)).unwrap_or_else(|| current.clone());
     if st.ask.is_some() && !crate::framework::overlay_open(app, &ctx) && crate::framework::take_fresh_escape(&ctx) {
@@ -193,6 +190,16 @@ fn answered(ctx: &egui::Context, st: &mut State) {
     st.focus_ask = false;
     if let Some(opener) = st.opener.take() {
         focus::request(ctx, FocusTarget::Id(opener));
+    }
+}
+
+/// Another profile is selected than the one a question was about: the question goes, and its
+/// keyboard focus to the list. The name of a new profile is asked for whatever is selected.
+fn drop_question(st: &mut State) {
+    if !matches!(st.ask, None | Some(Ask::New(_))) {
+        st.ask = None;
+        st.focus_ask = false;
+        st.focus_list = true;
     }
 }
 
@@ -319,6 +326,7 @@ fn command(app: &mut CadApp, ctx: &egui::Context, params: Value) {
                 "export" => crate::tf!("Exported to {path}", path = text(&reply, "path")),
                 _ => crate::tf!("Imported as \"{name}\"", name = text(&reply, "name")),
             };
+            let before = st.selected.take();
             st.selected = match what.as_str() {
                 "add" => Some(name.trim().to_string()),
                 "rename" => Some(new_name.trim().to_string()),
@@ -326,6 +334,10 @@ fn command(app: &mut CadApp, ctx: &egui::Context, params: Value) {
                 "delete" => None,
                 _ => Some(name),
             };
+            // An import, or an export whose file was chosen later, can come while one is asked.
+            if st.selected != before {
+                drop_question(&mut st);
+            }
             let ignored: Vec<&str> = reply.get("ignored").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
             if !ignored.is_empty() {
                 message.push(' ');

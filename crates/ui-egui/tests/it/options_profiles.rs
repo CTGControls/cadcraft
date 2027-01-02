@@ -367,6 +367,33 @@ fn a_question_about_a_profile_that_is_gone_is_dropped() {
     assert_eq!(h.state().profiles.names(), [FIRST, "Evening"]);
 }
 
+/// Import... selects the profile it adds: a question about the one selected before must not be
+/// answered for that one.
+#[test]
+fn importing_drops_a_question_about_another_profile() {
+    let dir = temp_dir("options_profiles_question");
+    let file = dir.join("site.json");
+    let mut a = app();
+    a.run("options", json!({"PICKBOX": 7})).unwrap();
+    a.run("options.profile", json!({"action": "add", "name": "Night"})).unwrap();
+    a.run("options.profile", json!({"action": "export", "name": "Night", "path": file.to_string_lossy()})).unwrap();
+    a.services.pick_file = Some(Box::new(move |_: &str, _: &[&str]| Some(file.to_string_lossy().to_string())));
+    a.ui.dialog = Some("options:profiles".into());
+    let mut h = harness(a);
+    for (asks, answer) in [("Delete...", "Delete Profile"), ("Reset to Defaults", "Reset Profile"), ("Rename...", "OK")] {
+        click(&mut h, "Night");
+        click(&mut h, asks);
+        // The options window has an OK of its own.
+        let answers = |h: &Harness<'static, CadApp>| h.query_all_by_label(answer).count();
+        let asked = answers(&h);
+        click(&mut h, "Import...");
+        assert_eq!(answers(&h) + 1, asked, "{asks}");
+        let imported = h.state().profiles.names().last().unwrap().clone();
+        assert!(h.get_by_label(&imported).accesskit_node().is_focused(), "{asks}: the keyboard is on {imported}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_profiles_tab_drives_every_action() {
     let dir = temp_dir("options_profiles_tab");
