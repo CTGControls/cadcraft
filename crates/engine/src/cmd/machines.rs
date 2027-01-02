@@ -15,7 +15,8 @@ pub struct SelectPhase {
     /// What each selection so far changed, for Undo: (handles, whether they were removed).
     pub history: Vec<(Vec<Handle>, bool)>,
     /// For commands that edit the objects in place (ERASE, MOVE...): objects on locked layers are
-    /// left out of the selection, and the command line says how many, as AutoCAD does.
+    /// left out of the selection, and the command line says how many, as AutoCAD does. `picked`
+    /// still holds them, for an option that copies instead ([`Self::usable`] leaves them out).
     pub skip_locked: bool,
 }
 
@@ -65,7 +66,7 @@ impl SelectPhase {
                     gone
                 } else {
                     let mut added = Vec::new();
-                    for h in hs.iter().filter(|h| !locked.contains(h)) {
+                    for h in hs {
                         if !self.picked.contains(h) {
                             self.picked.push(*h);
                             added.push(*h);
@@ -79,15 +80,17 @@ impl SelectPhase {
                     }
                     self.history.push((changed, self.removing));
                 }
+                let usable = self.usable(s);
                 let n = hs.len();
                 if n > 0 {
-                    s.echo(format!("{n} found, {} total", self.picked.len()));
+                    s.echo(format!("{n} found, {} total", usable.len()));
                 } else {
                     s.echo("0 found");
                 }
                 say_locked(s, locked.len());
-                s.set_selection(self.picked.clone());
-                if self.single && !self.picked.is_empty() {
+                let any = !usable.is_empty();
+                s.set_selection(usable);
+                if self.single && any {
                     return Ok(self.finish(s));
                 }
                 Ok(SelOutcome::More)
@@ -103,8 +106,9 @@ impl SelectPhase {
                             Some((hs, false)) => self.picked.retain(|h| !hs.contains(h)),
                             None => s.echo("Nothing to undo."),
                         }
-                        s.echo(format!("{} total", self.picked.len()));
-                        s.set_selection(self.picked.clone());
+                        let usable = self.usable(s);
+                        s.echo(format!("{} total", usable.len()));
+                        s.set_selection(usable);
                     }
                     _ => s.refuse("*Invalid selection*"),
                 }
@@ -116,12 +120,19 @@ impl SelectPhase {
     }
     fn finish(&mut self, s: &mut Session) -> SelOutcome {
         self.done = true;
-        if self.picked.is_empty() {
+        let usable = self.usable(s);
+        if usable.is_empty() {
             SelOutcome::Empty
         } else {
-            s.remember_selection(&self.picked);
-            SelOutcome::Done(self.picked.clone())
+            s.remember_selection(&usable);
+            SelOutcome::Done(usable)
         }
+    }
+    /// What the command acts on: `picked`, without the objects on locked layers when
+    /// `skip_locked` is set.
+    pub fn usable(&self, s: &Session) -> Vec<Handle> {
+        let locked = if self.skip_locked { on_locked_layers(s, &self.picked).unwrap_or_default() } else { Vec::new() };
+        self.picked.iter().copied().filter(|h| !locked.contains(h)).collect()
     }
 }
 

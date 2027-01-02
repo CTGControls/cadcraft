@@ -697,18 +697,19 @@ impl Interactive for SelectThen {
         // These leave objects on locked layers alone whatever comes next; COPY copies them, and
         // MIRROR does too unless the source objects are erased.
         self.sel.skip_locked = matches!(self.op, Op::Erase | Op::Move | Op::Rotate | Op::Scale);
-        if self.sel.done && self.sel.skip_locked {
-            let locked = on_locked_layers(s, &self.sel.picked)?;
-            if !locked.is_empty() {
-                self.sel.picked.retain(|h| !locked.contains(h));
-                say_locked(s, locked.len());
-                s.set_selection(self.sel.picked.clone());
-                // Nothing left of the pickfirst selection: ask for objects instead.
-                self.sel.done = !self.sel.picked.is_empty();
-            }
-        }
         if self.sel.done {
-            self.objs = self.sel.picked.clone();
+            self.objs = self.sel.usable(s);
+            let locked = self.sel.picked.len() - self.objs.len();
+            if locked > 0 {
+                say_locked(s, locked);
+                s.set_selection(self.objs.clone());
+                // Nothing left of the pickfirst selection: ask for objects instead.
+                if self.objs.is_empty() {
+                    self.sel.picked.clear();
+                    self.sel.done = false;
+                    return Ok(Step::Continue);
+                }
+            }
             return self.apply(s);
         }
         Ok(Step::Continue)
@@ -833,6 +834,10 @@ impl Interactive for SelectThen {
             }
             (_, _, Input::Keyword(kw)) if kw == "Copy" => {
                 self.copy_mode = true;
+                // A copy leaves the originals alone, so those on locked layers take part too.
+                if matches!(self.op, Op::Rotate | Op::Scale) {
+                    self.objs = self.sel.picked.clone();
+                }
                 if self.op == Op::Scale {
                     self.measure(s);
                 }

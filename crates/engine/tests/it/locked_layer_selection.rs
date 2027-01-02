@@ -162,3 +162,27 @@ fn copy_with_pickfirst_keeps_objects_on_locked_layers() {
     assert!(!s.log.iter().any(|m| m.contains("locked layer")), "{:?}", s.log);
     assert_eq!(s.selection(), vec![free, held[0]]);
 }
+
+/// Choosing Copy leaves the originals alone, so ROTATE and SCALE copy the locked objects too,
+/// whether they were picked at the prompt or before the command.
+#[test]
+fn rotate_and_scale_copy_include_objects_on_locked_layers() {
+    for (cmd, value) in [("rotate", "90"), ("scale", "2")] {
+        for pickfirst in [false, true] {
+            let (mut s, free, held) = drawing(1);
+            if pickfirst {
+                s.set_selection(vec![free, held[0]]);
+                s.cmdline(cmd).unwrap();
+            } else {
+                s.cmdline(cmd).unwrap();
+                s.cmdline("all").unwrap();
+                s.cmdline("").unwrap();
+            }
+            s.script(&format!("0,0\nc\n{value}\n")).unwrap();
+            assert!(s.running.is_none(), "{cmd}");
+            let lines = s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Line(_))).count();
+            assert_eq!(lines, 4, "{cmd} pickfirst={pickfirst}");
+            assert_eq!(start(&s, held[0]), (0.0, 5.0), "{cmd}");
+        }
+    }
+}
