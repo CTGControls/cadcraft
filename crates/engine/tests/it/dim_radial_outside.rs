@@ -94,3 +94,24 @@ fn radius_text_grip_moves_the_arrow_across_the_circle() {
     let attachment = placed.assoc.iter().find(|a| a.point == "p15").unwrap();
     assert!(cadcraft_engine::assoc::snap_point(doc, attachment).unwrap().near(tip, 1e-9));
 }
+
+#[test]
+fn centre_and_text_grips_together_do_not_depend_on_their_order() {
+    let run = |order: [usize; 2]| {
+        let mut s = Session::new();
+        let circle = s.execute("circle", &json!({"center": [0, 0], "radius": 10})).unwrap();
+        s.execute("dimradius", &json!({"handle": circle["handle"], "at": [-18, 0]})).unwrap();
+        let h = s.doc().unwrap().model.last().unwrap().handle;
+        let grips: Vec<_> = order.iter().map(|i| json!([h.hex(), i])).collect();
+        s.execute("grip.stretch", &json!({"grips": grips, "delta": [8, 10]})).unwrap();
+        last_dim(&s).0
+    };
+    let (a, b) = (run([2, 3]), run([3, 2]));
+    assert!(a.defpt.xy().near(b.defpt.xy(), 1e-9));
+    assert!(a.text_mid.xy().near(b.text_mid.xy(), 1e-9));
+    assert!(a.p15.xy().near(b.p15.xy(), 1e-9), "{:?} {:?}", a.p15, b.p15);
+    assert_eq!(a.user_text_pos, b.user_text_pos);
+    let arrow = (a.p15.xy() - a.defpt.xy()).normalized();
+    let text = (a.text_mid.xy() - a.defpt.xy()).normalized();
+    assert!(arrow.near(text, 1e-9), "the arrow follows the text: {arrow:?} {text:?}");
+}

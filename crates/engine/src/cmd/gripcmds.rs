@@ -567,9 +567,18 @@ pub(super) fn stretched(s: &Session, hot: &[(Handle, usize)], others: &[Handle],
     }
     // A radius dimension's arrow follows its text, on the finished edits so the preview and the commit agree.
     for (h, ne) in &mut out {
-        if matches!(&ne.kind, EntityKind::Dimension(dm) if dm.kind == DimKind::Radius)
+        if let EntityKind::Dimension(dm) = &mut ne.kind
+            && dm.kind == DimKind::Radius
             && let Some(original) = d.entity(*h)
         {
+            // The centre grip puts the text back in its default place: a text grip (3) in the same drag overrides
+            // that, whichever of the two came last.
+            if let EntityKind::Dimension(old) = &original.kind
+                && dm.text_mid != old.text_mid
+                && hot.contains(&(*h, 3))
+            {
+                dm.user_text_pos = true;
+            }
             follow_dimension_text(d, &original.kind, &mut ne.kind);
         }
     }
