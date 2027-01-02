@@ -496,3 +496,22 @@ fn xdata_of_the_layer_tables_dictionary_is_kept_when_its_entries_join() {
         assert!(recs.iter().any(|(k, gs)| k == "APPID" && value(gs, "2") == Some("CADCRAFT_TEST")), "round {round}");
     }
 }
+
+#[test]
+fn a_states_linetypes_take_the_drawings_spelling() {
+    // The file's LTYPE record is spelled CONTINUOUS; the drawing's linetype stays Continuous.
+    let mut p = pairs(&autocad_file());
+    let record = p
+        .windows(2)
+        .position(|w| w[0] == g("0", "LTYPE"))
+        .and_then(|from| p[from..].iter().position(|t| *t == g("2", "Continuous")).map(|at| from + at));
+    p[record.unwrap()].1 = "CONTINUOUS".to_string();
+    let mut text = join(&p);
+    for round in 0..2 {
+        let d = read(text.as_bytes(), "case.dxf").unwrap();
+        for layer in d.layer_states.iter().flat_map(|s| &s.layers) {
+            assert!(d.linetypes.iter().any(|l| l.name == layer.linetype), "{round}: {} is none of the drawing's", layer.linetype);
+        }
+        text = write_dxf(&d);
+    }
+}

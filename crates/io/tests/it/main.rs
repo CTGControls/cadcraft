@@ -148,6 +148,7 @@ mod registered_applications_kept;
 mod registered_proxy;
 #[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
 mod render_settings_version;
+mod retained_foreign_data;
 mod roundtrip;
 mod roundtrip_audit;
 mod shx_text;
