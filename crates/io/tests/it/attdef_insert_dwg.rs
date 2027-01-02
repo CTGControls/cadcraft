@@ -28,31 +28,52 @@ fn centred_attdef_point_near_the_alignment_point_is_kept() {
     assert_kept(99.5);
 }
 
-/// A justified TEXT whose file points stand together (group 10 = group 11, as some
-/// producers write centered text) keeps that point: it is the file's own baseline start,
-/// and re-fitting it to CADCraft's font widths moves every such stamp text sideways
-/// (corpus msh/prhc titleblock TEXTs).
+/// A justified TEXT, or an ATTDEF with a default value, whose file points stand together (group
+/// 10 = group 11, as some producers write centred text) keeps that point in a DXF while nobody
+/// touches it. Any edit of it gives it its baseline start, away from the alignment point, also
+/// one the distance between the two points doesn't show.
 #[test]
-fn justified_text_with_insert_at_its_alignment_point_is_kept() {
-    cadcraft_io::dwg_worker::allow_in_process();
-    let text = "0\nSECTION\n2\nENTITIES\n\
-        0\nTEXT\n8\n0\n10\n10\n20\n3\n40\n2.5\n1\nWW\n7\nSTANDARD\n72\n1\n11\n10\n21\n3\n\
-        0\nENDSEC\n0\nEOF\n";
-    let points = |d: &cadcraft_doc::Drawing| -> Vec<(f64, f64)> {
-        d.model
-            .iter()
-            .filter_map(|e| match &e.kind {
-                EntityKind::Text(t) => Some((t.insert.x, t.insert.y)),
-                _ => None,
-            })
-            .collect()
+fn justified_text_at_its_alignment_point_is_kept_in_a_dxf_until_edited() {
+    type Edit = fn(&mut cadcraft_doc::Text);
+    let edits: [(&str, Edit); 5] = [
+        ("string", |t| t.value.push('W')),
+        ("height", |t| t.height *= 2.0),
+        ("rotation", |t| t.rotation += std::f64::consts::FRAC_PI_2),
+        ("justification", |t| t.halign = cadcraft_doc::HAlign::Right),
+        ("place", |t| {
+            t.insert.x += 30.0;
+            t.align_pt = Some(t.insert);
+        }),
+    ];
+    let text_of = |k: &mut EntityKind, f: &mut dyn FnMut(&mut cadcraft_doc::Text)| match k {
+        EntityKind::Text(t) => f(t),
+        EntityKind::AttDef(a) => f(&mut a.text),
+        k => panic!("{k:?}"),
     };
-    let d = read(text.as_bytes(), "t.dxf").unwrap();
-    assert_eq!(points(&d), [(10.0, 3.0)].to_vec()[..], "read as stored");
-    let as_dxf = cadcraft_io::write(&d, "t.dxf").unwrap();
-    assert_eq!(points(&read(&as_dxf, "t.dxf").unwrap()), [(10.0, 3.0)].to_vec()[..], "kept as DXF");
-    let dwg = write_with(&d, "t.dwg", &SaveOptions::default()).unwrap();
-    assert_eq!(points(&read(&dwg, "t.dwg").unwrap()), [(10.0, 3.0)].to_vec()[..], "kept as DWG");
+    for (kind, tag) in [("TEXT", ""), ("ATTDEF", "3\nprompt\n2\nT1\n70\n8\n")] {
+        let dxf = format!(
+            "0\nSECTION\n2\nENTITIES\n0\n{kind}\n8\n0\n10\n10\n20\n3\n40\n2.5\n1\nWWWW\n7\nSTANDARD\n72\n1\n11\n10\n21\n3\n{tag}0\nENDSEC\n0\nEOF\n"
+        );
+        let d = read(dxf.as_bytes(), "t.dxf").unwrap();
+        let h = d.model.iter().next().expect("an entity").handle;
+        // The insertion and alignment points a save as DXF gives the text.
+        let saved = |d: &cadcraft_doc::Drawing| {
+            let back = read(&cadcraft_io::write(d, "t.dxf").unwrap(), "t.dxf").unwrap();
+            let mut points = None;
+            text_of(&mut back.model.iter().next().expect("an entity").kind.clone(), &mut |t| {
+                points = Some((t.insert.xy(), t.align_pt.expect("an alignment point").xy()))
+            });
+            points.unwrap()
+        };
+        let (insert, align) = saved(&d);
+        assert_eq!((insert, insert), (align, cadcraft_geom::Vec2::new(10.0, 3.0)), "{kind}: untouched");
+        for (name, edit) in edits {
+            let mut edited = d.clone();
+            edited.modify_entity(h, |e| text_of(&mut e.kind, &mut |t| edit(t))).unwrap();
+            let (insert, align) = saved(&edited);
+            assert!(insert.dist(align) > 2.5, "{kind}, new {name}: written at {insert:?}, aligned at {align:?}");
+        }
+    }
 }
 
 /// A centred ATTDEF with an empty default value and group 10 at `start`, group 11 at x = 100 is

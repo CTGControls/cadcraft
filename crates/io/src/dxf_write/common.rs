@@ -416,7 +416,8 @@ fn attrib_flags(a: &Attrib) -> i64 {
 /// changed in anything that places it gets the computed point whatever the distance, as a string
 /// a letter longer moves the baseline start by less than the tolerance (#3729); one that has not
 /// keeps its stored point whatever the distance, as an empty attribute, or a text in a font
-/// CADCraft lacks, is measured far from where its own program put it.
+/// CADCraft lacks, is measured far from where its own program put it. A text read at its alignment
+/// point is the caller's to keep ([`stands_as_read`]).
 fn text_insert(d: &Drawing, t: &Text, since_read: Option<bool>, rotation: f64) -> Vec3 {
     let computed = computed_text_insert(d, t, rotation);
     // At the alignment point no text that draws something starts its baseline, and so close a
@@ -533,6 +534,21 @@ fn as_read(d: &Drawing, t: &Text, original: &Text, style: &cadcraft_doc::TextSty
         && original.oblique == t.oblique
         && original.backwards == t.backwards
         && original.upside_down == t.upside_down
+}
+
+/// Whether `t` is as it was read and where it was read ([`as_read`], with the same two points,
+/// height and rotation). At the alignment point the offset between the two points shows no change
+/// of height, rotation or place, so there these are compared themselves.
+fn stands_as_read(d: &Drawing, t: &Text, source: (cadcraft_doc::Handle, usize)) -> bool {
+    records_near(d, source).is_some_and(|mut records| {
+        records.any(|(original, style)| {
+            original.insert == t.insert
+                && original.align_pt == t.align_pt
+                && relative_match(original.height, t.height)
+                && relative_match(original.rotation, t.rotation)
+                && as_read(d, t, original, style)
+        })
+    })
 }
 
 fn relative_match(a: f64, b: f64) -> bool {
@@ -684,7 +700,11 @@ pub(super) fn text_tags(
     // An attribute or text with no string draws nothing, so nothing of it is drawn from the wrong
     // end: untouched, it keeps its stored point even where that is its alignment point.
     let draws_nothing = t.value.is_empty() && !attdef;
-    let own = if draws_nothing && since_read == Some(false) && t.insert.x.is_finite() && t.insert.y.is_finite() {
+    // So does one that draws something, in a DXF: it is what the file said, and AutoCAD computes
+    // the start itself when it reads a DXF. It doesn't for a DWG, which gets the computed start
+    // whether the text was touched or not (#1050).
+    let as_the_file_said = w.dwg_text.is_none() && at_alignment(t) && stands_as_read(d, t, source);
+    let own = if as_the_file_said || (draws_nothing && since_read == Some(false) && t.insert.x.is_finite() && t.insert.y.is_finite()) {
         t.insert
     } else {
         text_insert(d, t, since_read, rotation)

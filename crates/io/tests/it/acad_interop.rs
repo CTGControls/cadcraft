@@ -610,14 +610,14 @@ fn an_untouched_justified_text_keeps_a_far_insertion_point() {
 }
 
 /// A justified text whose file stores its alignment point as its insertion point too (group 10
-/// equal to group 11) is written with its baseline start, untouched or not: that point is no
-/// program's baseline start, and a program that draws from group 10 would draw the text from the
-/// wrong end (#1050).
+/// equal to group 11) is written to a DWG with its baseline start, untouched or not: AutoCAD draws
+/// a DWG's text from group 10 as it is, and would draw this one from the wrong end (#1050). A DXF
+/// keeps the file's point (`attdef_insert_dwg`), as AutoCAD computes the start when it reads one.
 #[test]
-fn an_untouched_text_stored_at_its_alignment_point_is_given_its_baseline_start() {
+fn an_untouched_text_stored_at_its_alignment_point_is_given_its_baseline_start_in_a_dwg() {
     let dxf = "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n100.0\n20\n5.0\n40\n2.5\n1\nABCDEFGH\n72\n1\n11\n100.0\n21\n5.0\n0\nENDSEC\n0\nEOF\n";
     let d = read(dxf.as_bytes(), "t.dxf").unwrap();
-    let starts = text_starts(&write_dxf(&d));
+    let starts = text_starts(&write_dxf(&dwg_roundtrip(&d)));
     assert_eq!(starts.len(), 1);
     let half = cadcraft_fonts::line_width("ABCDEFGH", 2.5, 1.0) / 2.0;
     assert!(starts[0].1.x < 100.0 - half / 2.0, "centred on x = 100, the baseline starts well left of it: {:?}", starts[0].1);

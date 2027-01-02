@@ -166,13 +166,7 @@ fn textedit_marks_a_justified_text_baseline_for_recompute() {
     s.cmdline("TEXTEDIT").unwrap();
     s.cmdline("8,0").unwrap();
     s.cmdline("LONGERVALUE").unwrap();
-    let t = s
-        .doc()
-        .unwrap()
-        .model
-        .iter()
-        .find_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t) } else { None })
-        .expect("the TEXT");
+    let t = s.doc().unwrap().model.iter().find_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t) } else { None }).expect("the TEXT");
     assert_eq!(t.value, "LONGERVALUE");
     assert_eq!(t.insert.xy(), t.align_pt.expect("alignment point").xy(), "edited text marks its baseline");
 }
