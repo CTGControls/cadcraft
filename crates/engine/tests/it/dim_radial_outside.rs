@@ -115,3 +115,18 @@ fn centre_and_text_grips_together_do_not_depend_on_their_order() {
     let text = (a.text_mid.xy() - a.defpt.xy()).normalized();
     assert!(arrow.near(text, 1e-9), "the arrow follows the text: {arrow:?} {text:?}");
 }
+
+#[test]
+fn a_copied_radius_dimension_of_a_polyline_arc_keeps_its_arrow_link() {
+    let mut s = Session::new();
+    let vertices = json!([[0, 0], {"p": [200, 0], "bulge": (std::f64::consts::PI / 8.0).tan()}, [300, 100], [300, 300]]);
+    let pline = s.execute("pline", &json!({"vertices": vertices})).unwrap();
+    s.execute("dimradius", &json!({"handle": pline["handle"], "point": [270, 30], "at": [285, 15]})).unwrap();
+    let h = s.doc().unwrap().model.last().unwrap().handle;
+    s.execute("grip.stretch", &json!({"grips": [[h.hex(), 3]], "delta": [-100, -150], "copy": true})).unwrap();
+    let before = last_dim(&s).0;
+    s.execute("scale", &json!({"handles": [pline["handle"]], "base": [0, 0], "factor": 2})).unwrap();
+    let after = last_dim(&s).0;
+    assert!(after.assoc.iter().any(|a| a.point == "p15"), "{:?}", after.assoc);
+    assert!((after.measurement - 2.0 * before.measurement).abs() < 1e-6, "{} {}", before.measurement, after.measurement);
+}

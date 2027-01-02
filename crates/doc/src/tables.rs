@@ -665,7 +665,7 @@ impl DimStyle {
         d.p15 = tip.to3(d.p15.z);
         for attachment in &mut d.assoc {
             if attachment.point == "p15"
-                && let crate::AssocSnap::OnCircle { angle } = &mut attachment.snap
+                && let crate::AssocSnap::OnCircle { angle } | crate::AssocSnap::OnSegment { angle, .. } = &mut attachment.snap
             {
                 *angle = dir.angle();
             }
