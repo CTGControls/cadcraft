@@ -65,6 +65,9 @@ pub fn surface_config(vsync: Switch, low_latency: bool) -> egui_wgpu::SurfaceCon
 /// outgrow the default cap. The validation error is fatal on the desktop and leaves the web canvas
 /// black until the page is reloaded, so both apps call this on their `wgpu_setup` before eframe
 /// creates the device.
+///
+/// Does nothing unless `setup` is [`egui_wgpu::WgpuSetup::CreateNew`]: an existing device already
+/// has its limits.
 pub fn request_adapter_limits(setup: &mut egui_wgpu::WgpuSetup) {
     if let egui_wgpu::WgpuSetup::CreateNew(create) = setup {
         let base = Arc::clone(&create.device_descriptor);
