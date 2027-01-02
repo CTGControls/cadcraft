@@ -10,6 +10,7 @@ use cadcraft_engine::doc::foreign::Foreign;
 use cadcraft_engine::doc::{Common, Drawing, EntityKind, RawTag, Space, Unknown};
 use serde_json::json;
 
+use cadcraft_ui_egui::control::{ControlRequest, Outcome, handle};
 use cadcraft_ui_egui::save_loss::{Choice, Pending};
 use cadcraft_ui_egui::{CadApp, Services, menus};
 
@@ -68,6 +69,21 @@ fn enter_after_a_held_typed_save_asks_again() {
 
     assert_eq!(app.cmdline(""), None);
     assert!(app.save_loss.is_some(), "Enter asks again");
+    assert_eq!(std::fs::read(&path).unwrap(), ORIGINAL);
+    cleanup(&path);
+}
+
+/// The control channel's right-click is an Enter too, and asks the same question.
+#[test]
+fn a_pointer_right_click_after_a_held_save_asks_again() {
+    let (mut app, path) = opened("pointer", &["MLINE"]);
+    app.cmdline("SAVE");
+    app.answer_save_loss(Choice::Cancel);
+
+    let (req, _reply) = ControlRequest::new("ui.pointer", json!({ "x": 0, "y": 0, "button": "right" }));
+    let Outcome::Done(r) = handle(&mut app, &egui::Context::default(), &req) else { panic!("ui.pointer takes no screenshot") };
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(app.save_loss.is_some(), "the right-click asks again");
     assert_eq!(std::fs::read(&path).unwrap(), ORIGINAL);
     cleanup(&path);
 }

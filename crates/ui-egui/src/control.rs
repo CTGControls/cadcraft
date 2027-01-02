@@ -455,9 +455,15 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             // The click comes after a value the frames are still working out for a prompt.
             app.session.lisp_settle_answer();
             let r = match s("button").unwrap_or("left") {
-                "right" => app.session.input(Input::Enter),
-                _ if app.session.prompting() => app.session.check_click().and_then(|()| app.session.input(Input::Point(wp))),
-                _ => app.session.idle_click(wp, p.get("shift").and_then(Value::as_bool).unwrap_or(false)),
+                // As `cmdline.key` enter, so a repeated command opens its window and asks its questions.
+                "right" => {
+                    app.session.take_refusal();
+                    app.cmdline("").or_else(|| app.session.take_refusal()).map_or(Ok(()), Err)
+                }
+                _ if app.session.prompting() => {
+                    app.session.check_click().and_then(|()| app.session.input(Input::Point(wp))).map_err(|e| e.to_string())
+                }
+                _ => app.session.idle_click(wp, p.get("shift").and_then(Value::as_bool).unwrap_or(false)).map_err(|e| e.to_string()),
             };
             match r {
                 Ok(()) => ok(json!({"world": [wp.x, wp.y], "state": cmdline_state(app)})),
