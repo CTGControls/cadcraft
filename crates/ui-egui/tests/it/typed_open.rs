@@ -8,8 +8,7 @@ use cadcraft_engine::Session;
 use cadcraft_ui_egui::{CadApp, Services, cmdline};
 use serde_json::json;
 
-#[path = "../support/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 
 use temp_dir::TempDir;
 
@@ -30,7 +29,7 @@ fn type_line(app: &mut CadApp, line: &str) {
 }
 
 /// Wait for the drawings being read in the background to be added (or reported).
-fn settle(app: &mut CadApp) {
+pub(super) fn settle(app: &mut CadApp) {
     let t = Instant::now();
     while app.opening.busy() && t.elapsed() < Duration::from_secs(10) {
         app.finish_opening();
