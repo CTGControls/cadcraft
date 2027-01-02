@@ -2617,7 +2617,9 @@ fn additional_tools_keeps_compatible_command_ids() {
         "tcount",
         "torient",
         "textfit",
+        "tcircle",
         "alignspace",
+        "vpsync",
     ] {
         let command = crate::cmd::find_command(id).expect("existing command id");
         assert!(command.menu.contains(&"Additional Tools"), "{id}: {:?}", command.menu);

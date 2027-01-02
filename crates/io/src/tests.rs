@@ -6910,6 +6910,79 @@ fn attribute_keeps_its_xdata_when_its_owner_group_names_another_reference() {
     assert!(!with_value("second").contains(&("1001", "APP")), "second took first's xdata: {attribs:?}");
 }
 
+/// A model with one line and `extra` single references to an empty block, after a reference that
+/// arrays the block `MAX_BLOCK_EXPANSION` times: an empty block's copies are each charged one
+/// visit, so `extra == 0` is exactly the render limit and `extra == 1` is one past it (#4110).
+fn drawing_at_the_block_limit(extra: usize) -> Drawing {
+    let mut d = Drawing::new_imperial();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(10.0, 5.0, 0.0) })).unwrap();
+    d.blocks.insert("E".into(), std::sync::Arc::new(Block::new("E")));
+    let insert = |cols: u32, rows: u32| Insert {
+        block: "E".into(),
+        insert: Vec3::ZERO,
+        scale: Vec3::new(1.0, 1.0, 1.0),
+        rotation: 0.0,
+        attribs: Vec::new(),
+        cols,
+        rows,
+        col_spacing: 0.0,
+        row_spacing: 0.0,
+        clip: None,
+    };
+    // 10,000 columns is the most one reference charges for a row.
+    let rows = u32::try_from(cadcraft_render::MAX_BLOCK_EXPANSION / 10_000).unwrap();
+    d.add(&Space::Model, Common::default(), EntityKind::Insert(insert(10_000, rows))).unwrap();
+    for _ in 0..extra {
+        d.add(&Space::Model, Common::default(), EntityKind::Insert(insert(1, 1))).unwrap();
+    }
+    d
+}
+
+/// An image export or a plot of a drawing past a render limit says objects are missing, in every
+/// output, and says nothing for a drawing exactly at the limit (#4110).
+#[test]
+fn outputs_past_a_render_limit_say_objects_are_left_out() {
+    let note = left_out_note(true).expect("a note");
+    for (extra, left_out) in [(0, false), (1, true)] {
+        let d = drawing_at_the_block_limit(extra);
+        let says = |notes: &[String]| notes.contains(&note);
+        for name in ["a.pdf", "a.png", "a.jpg", "a.svg"] {
+            let (_, notes) = write_framed_noted(&d, name, None).unwrap();
+            assert_eq!(says(&notes), left_out, "{name} export with {extra} extra visits: {notes:?}");
+        }
+        for output in ["pdf", "png", "jpg", "svg"] {
+            let (_, notes) = plotter::plot_noted(&d, &Space::Model, &serde_json::json!({ "output": output })).unwrap();
+            assert_eq!(says(&notes), left_out, "{output} plot with {extra} extra visits: {notes:?}");
+        }
+    }
+}
+
+/// The note names the limits that can bind: the primitive limit is named where it is below the
+/// point limit (the 32-bit web build) and not where it equals it, whatever this build's target.
+#[test]
+fn the_left_out_note_names_the_primitive_limit_only_where_it_is_the_lower_one() {
+    let (points, blocks) = (64_000_000, 2_000_000);
+    let web = limits_text(points, 1 << 24, blocks);
+    assert!(web.contains(&format!("{} primitives", 1 << 24)) && web.contains(&format!("{points} points")), "{web}");
+    let desktop = limits_text(points, points, blocks);
+    assert!(!desktop.contains("primitives") && desktop.contains(&format!("{points} points, {blocks} block contents")), "{desktop}");
+    // This build's own note names its real limits.
+    let note = left_out_note(true).expect("a note");
+    assert!(note.contains(&cadcraft_render::MAX_DISPLAY_POINTS.to_string()) && note.contains(&cadcraft_render::MAX_BLOCK_EXPANSION.to_string()));
+    assert_eq!(note.contains("primitives"), cadcraft_render::MAX_DISPLAY_PRIMS < cadcraft_render::MAX_DISPLAY_POINTS);
+}
+
+/// Dashed runs drawn continuous and objects left out are noted apart, and a loss adds up over the
+/// pages of a PDF.
+#[test]
+fn a_plot_loss_names_each_kind_and_adds_up() {
+    assert!(PlotLoss::default().notes().is_empty());
+    assert_eq!(PlotLoss { undashed: 2, left_out: false }.notes(), [undashed_note(2).unwrap()]);
+    assert_eq!(PlotLoss { undashed: 0, left_out: true }.notes(), [left_out_note(true).unwrap()]);
+    assert_eq!(PlotLoss { undashed: 1, left_out: true }.notes().len(), 2);
+    assert_eq!(PlotLoss { undashed: 1, left_out: false }.plus(PlotLoss { undashed: 2, left_out: true }), PlotLoss { undashed: 3, left_out: true });
+}
+
 /// A loop flagged as not closed may come first and carry source objects: skipping it consumes
 /// its edges and its 97/330 groups, so the closed loop after it is read whole, with its own
 /// source. Only bit 32 drops an open loop: 32 alone too; other flags (outermost 16, none) keep it.
@@ -7120,6 +7193,35 @@ fn an_arbitrary_handle_saved_as_read_names_no_record_of_a_dwg() {
     // The save clears a number that one of its records has, and only such a number.
     let expected: Vec<&str> = read_in.iter().map(|v| if records.contains(v.as_str()) { "0" } else { v }).collect();
     assert_eq!(kept, expected, "no value is lost, and none is the number of a record");
+}
+
+/// The same values outlive another save: the drawing has no variable dictionary, so its first DWG gets one from
+/// the encoder, and the next save, after an edit, writes those records too (#4775).
+#[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
+#[test]
+fn an_arbitrary_handle_outlives_a_reopened_edited_and_saved_dwg() {
+    crate::dwg_worker::allow_in_process();
+    let values: String = (0x1000..0x1800).map(|h| format!("320\n{h:X}\n")).collect();
+    let src = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$HANDSEED\n5\n100\n0\nENDSEC\n\
+         0\nSECTION\n2\nOBJECTS\n0\nDICTIONARY\n5\n10\n330\n0\n100\nAcDbDictionary\n281\n1\n3\nDEMO\n350\n11\n\
+         0\nXRECORD\n5\n11\n330\n10\n100\nAcDbXrecord\n280\n1\n{values}0\nENDSEC\n0\nEOF\n"
+    );
+    let save = |d: &Drawing| {
+        let dwg = write_dwg(d, Version::R2018).unwrap().0;
+        let pairs = dxf_pairs(&String::from_utf8(craft_dwg::dwg_to_dxf(&dwg).unwrap()).unwrap());
+        let record = dxf_records(&pairs, "XRECORD").into_iter().find(|r| group(r, "320").is_some()).expect("the XRECORD");
+        let kept: Vec<String> = record.iter().filter(|p| p.0 == "320").map(|p| p.1.clone()).collect();
+        let records: std::collections::HashSet<String> = pairs.iter().filter(|p| p.0 == "5" || p.0 == "105").map(|p| p.1.clone()).collect();
+        (dwg, kept, records)
+    };
+    let (dwg, first, _) = save(&read(src.as_bytes(), "x.dxf").unwrap());
+    assert!(first.iter().any(|v| v != "0"), "the first save keeps values");
+    let mut d = read(&dwg, "x.dwg").unwrap();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(10.0, 5.0, 0.0) })).unwrap();
+    let (_, second, records) = save(&d);
+    assert_eq!(second, first, "the edit and the second save change no value");
+    assert!(!second.iter().any(|v| records.contains(v)), "no value is the number of a record");
 }
 
 /// The DWG writer adds its full variable dictionary when a lone table-style dictionary is omitted
