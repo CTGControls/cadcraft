@@ -646,3 +646,18 @@ fn ddatte_in_a_routine_takes_its_own_pick_with_a_block_already_selected() {
     assert_eq!((value(&s, h, "T"), value(&s, h, "U")), ("one".into(), "u".into()));
     assert_eq!(s.doc().unwrap().model.iter().count(), 1, "nothing else was started or drawn");
 }
+
+#[test]
+fn ddatte_in_a_routine_ends_when_its_pick_finds_no_block() {
+    // The steps of #2992, in an empty drawing: "_l" finds nothing to pick.
+    let mut s = Session::new();
+    let r = s.execute("lisp", &json!({"code": "(command \"_.ddatte\" \"_l\") (getvar \"CMDACTIVE\")"})).unwrap();
+    assert!(s.running.is_none(), "{r} {}", s.prompt_text());
+    assert_eq!(r["value"], "0", "{r}");
+    assert!(s.log.iter().any(|l| l == "Select a block reference."), "{:?}", s.log);
+    assert_eq!(s.doc().unwrap().model.iter().count(), 0, "nothing was started or drawn");
+
+    // Typed, a pick that finds nothing still asks again.
+    type_lines(&mut s, &["ddatte", "l"]);
+    assert!(s.prompt_text().contains("Select block reference"), "{}", s.prompt_text());
+}

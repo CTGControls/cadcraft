@@ -27,11 +27,11 @@ pub(super) fn attedit_spec() -> CommandSpec {
 
 /// DDATTE: AutoCAD shows a dialog with one block reference's attribute values. DDATTE does not
 /// open one here, so typed it asks for the values as ATTEDIT does; run by a routine (`command`)
-/// the pick counts as the dialog closed with OK and every value kept (#2992). The JSON form is
-/// ATTEDIT's.
+/// the pick counts as the dialog closed with OK and every value kept (#2992), and a pick that
+/// finds no usable block ends it with ATTEDIT's message. The JSON form is ATTEDIT's.
 pub(super) fn ddatte_spec() -> CommandSpec {
     CommandSpec::new("ddatte", "Edit Attributes", run)
-        .params("{handle, values: {TAG: value} (tags in any case)} → {changed, unknownTags?}; typed: ATTEDIT's prompts, or from LISP `command` only the pick")
+        .params("{handle | handles, values?: {TAG: value}, at?: {index: value}; no handle: the first selected object} → {changed, …}, all as `attedit`; typed: ATTEDIT's prompts, or from LISP `command` only the pick")
         .interactive(|_| Ok(Box::new(DdatteM::default())))
 }
 
@@ -691,7 +691,8 @@ impl Interactive for AtteditM {
     }
 }
 
-/// DDATTE: ATTEDIT's prompts, ended by the pick when a routine runs it (no dialog to fill in).
+/// DDATTE: ATTEDIT's prompts, ended by the pick, found or not, when a routine runs it (no dialog
+/// to fill in).
 #[derive(Default)]
 struct DdatteM(AtteditM);
 
@@ -710,8 +711,16 @@ impl Interactive for DdatteM {
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         // Only the pick ends it: values typed after a pick made by hand are applied as ATTEDIT's.
         let picking = self.0.block.is_none();
-        let step = self.0.input(s, i)?;
-        Ok(if s.lisp_running() && picking && self.0.block.is_some() { Step::Done } else { step })
+        match self.0.input(s, i) {
+            // A routine's pick that finds no usable block ends it too: asking again would leave
+            // the routine with DDATTE waiting (#2992).
+            Err(e) if picking && s.lisp_running() => {
+                s.echo(e.to_string());
+                Ok(Step::Done)
+            }
+            Ok(_) if picking && s.lisp_running() && self.0.block.is_some() => Ok(Step::Done),
+            step => step,
+        }
     }
 }
 
