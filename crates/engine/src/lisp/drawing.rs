@@ -1173,7 +1173,7 @@ fn make_layer(ctx: &mut Ctx<'_>, list: &Value, tags: &[Tag]) -> Value {
         layer.lineweight = cadcraft_doc::Lineweight::from_dxf(w);
     }
     let Ok(d) = ctx.s.doc_mut() else { return Value::Nil };
-    if d.layer(&name).is_some() {
+    if d.layers.colliding(&name).is_some() {
         return Value::Nil;
     }
     if let Some(t) = group(6) {

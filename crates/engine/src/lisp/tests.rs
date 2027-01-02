@@ -3077,6 +3077,16 @@ fn entmake_makes_a_layer() {
     assert_eq!(s.doc().unwrap().layers.len(), before);
 }
 
+/// Names that differ only in the case of a non-ASCII letter are one name, as for `layer.new`.
+#[test]
+fn entmake_layer_refuses_a_name_that_differs_only_in_case() {
+    let mut s = session();
+    ok(&mut s, "(entmake '((0 . \"LAYER\") (2 . \"Étage\")))");
+    let before = s.doc().unwrap().layers.len();
+    assert_eq!(ok(&mut s, "(entmake '((0 . \"LAYER\") (2 . \"étage\")))"), "nil");
+    assert_eq!(s.doc().unwrap().layers.len(), before);
+}
+
 /// #3002: routines that update menus or the status line called `menucmd` and `grtext`, which were
 /// undefined, so the routine stopped with "no function definition". Headless they show nothing but
 /// return as AutoLISP does: `grtext` its text, `menucmd` nil (or the text of a plain `M=` string).
