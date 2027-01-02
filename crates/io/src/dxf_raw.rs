@@ -687,7 +687,7 @@ pub(crate) fn read(secs: &[SectionRef<'_>], d: &mut Drawing, records_of: &HashMa
             EntityKind::Viewport(v) => Some(v),
             _ => None,
         })
-        .flat_map(|v| v.extra.iter().filter(|t| t.code == 361).map(|t| t.value.trim().to_ascii_uppercase()))
+        .flat_map(|v| v.extra.iter().filter(|t| t.code == 361).map(|t| norm(&t.value)))
         .collect();
     let memo = retained_objects(&objects, &ents, &ids, &by_handle, (root.as_deref(), &root_entries), &xdict_of, (&inserts, &suns));
     let mut f = Foreign::default();
@@ -1021,13 +1021,14 @@ fn retained_objects(
                     break false;
                 }
                 path.push(current);
-                let Some((_, _, tags)) = objects.get(current) else { break false };
+                let Some((kind, _, tags)) = objects.get(current) else { break false };
                 let header = head(tags);
                 let Some(handle) = header.handle else { break false };
                 // A viewport's sun (group 361 in its extra groups) is kept with
                 // the viewport: its owner chain ends at the modelled viewport
-                // entity, which the walk below would not credit.
-                if suns.contains(&handle.to_ascii_uppercase()) {
+                // entity, which the walk below would not credit. Only a SUN, and only the one
+                // record that has its handle (as below).
+                if kind.eq_ignore_ascii_case("SUN") && by_handle.get(&handle) == Some(&current) && suns.contains(&handle) {
                     break true;
                 }
                 let Some(owner) = owner_of(header.owner, &handle, &hard, kept) else { break false };

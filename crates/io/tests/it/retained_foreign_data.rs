@@ -123,3 +123,26 @@ fn registered_classes_without_instances_or_proxies_are_kept() {
         });
     }
 }
+
+#[test]
+fn a_viewports_sun_is_written_once_under_its_handle() {
+    // A damaged file: two SUN records of one handle. The viewport spells it with leading zeros or not.
+    let sun = |intensity: &str| format!("0\nSUN\n5\nB1\n330\nA1\n100\nAcDbSun\n90\n1\n290\n1\n40\n{intensity}\n");
+    for pointer in ["B1", "00B1"] {
+        let viewport = format!(
+            "0\nVIEWPORT\n5\nA1\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n10\n5\n20\n5\n30\n0\n40\n8\n41\n6\n\
+             68\n2\n69\n2\n12\n0\n22\n0\n45\n10\n361\n{pointer}\n"
+        );
+        resave(&file("", "", &viewport, &(sun("0.75") + &sun("0.5"))), |text| {
+            let entities = section(text, "ENTITIES");
+            let viewport = entities.iter().find(|r| r.0 == "VIEWPORT" && value(r, 361).is_some()).expect("viewport");
+            let objects = section(text, "OBJECTS");
+            let suns: Vec<&Record> = objects.iter().filter(|r| r.0 == "SUN").collect();
+            assert_eq!(suns.len(), 1, "{pointer}");
+            assert_eq!(value(viewport, 361), value(suns[0], 5), "{pointer}");
+            let handles: Vec<String> = entities.iter().chain(&objects).filter_map(|r| value(r, 5)).collect();
+            let unique: std::collections::HashSet<&String> = handles.iter().collect();
+            assert_eq!(unique.len(), handles.len(), "{pointer}: {handles:?}");
+        });
+    }
+}
