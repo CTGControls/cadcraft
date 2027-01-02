@@ -122,6 +122,11 @@ fn every_kind_of_text_lies_inside_every_shape_with_the_gap_asked_for() {
             let (t, w) = (gap(&s, h, tight[i]), gap(&s, h, wide[i]));
             assert!(t > -1e-6, "{shape} {i}: the text crosses its frame by {}", -t);
             assert!(w > t + 1e-3, "{shape} {i}: a larger offset leaves a larger gap");
+            // Every side, radius and round end moves out by the offset times the text height;
+            // the aligned text (2) has a height of its own.
+            if i != 2 {
+                assert!((w - t - 0.5 * 2.5).abs() < 1e-6, "{shape} {i}: the gap grew by {}", w - t);
+            }
         }
     }
     // The tag is what an attribute definition shows, not its longer value.
@@ -337,6 +342,27 @@ fn a_column_of_letters_is_framed_from_top_to_bottom() {
             let (frame, column) = (size(&s, f, 0.0), Bounds2::from_points(ink(s.doc().unwrap(), h)));
             assert!(frame.y > frame.x, "{frame:?}");
             assert!((frame.y - (column.max.y - column.min.y)).abs() < 1e-6, "no room for a line the column has not: {frame:?}");
+        }
+    }
+}
+
+#[test]
+fn a_slot_whose_chord_overflows_is_refused() {
+    let mut s = session();
+    let h = text(&mut s, [0.0, 0.0], 2.0, 45.0, "A");
+    for offset in [4e307, 5e307, 6e307] {
+        let p = json!({"handles": [h.hex()], "shape": "slot", "offset": offset});
+        if let Ok(v) = s.execute("tcircle", &p) {
+            // What is drawn has arcs that can be told.
+            for f in v["handles"].as_array().unwrap() {
+                let EntityKind::LwPolyline(p) = &entity(&s, Handle::parse_hex(f.as_str().unwrap()).unwrap()).kind else { panic!() };
+                let n = p.vertices.len();
+                for i in 0..n {
+                    let (a, b) = (p.vertices[i], p.vertices[(i + 1) % n]);
+                    let arc = cadcraft_geom::bulge_to_arc(a.p, b.p, a.bulge);
+                    assert!(arc.is_none_or(|(arc, _)| arc.center.is_finite() && arc.radius.is_finite()), "{offset}: {a:?} {b:?}");
+                }
+            }
         }
     }
 }

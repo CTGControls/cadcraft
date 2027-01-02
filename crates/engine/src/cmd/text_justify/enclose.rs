@@ -223,10 +223,15 @@ fn drawable(k: &EntityKind) -> bool {
     let round = |c: Vec2, radius: f64| (c.x.abs() + radius).is_finite() && (c.y.abs() + radius).is_finite();
     match k {
         EntityKind::Circle(c) => round(c.center.xy(), c.radius),
-        // The ends of a slot are half circles over the side between two vertices.
+        // The ends of a slot are half circles over the side between two vertices. Drawing finds
+        // the arc from the whole chord, which can overflow when its half does not.
         EntityKind::LwPolyline(p) => p.vertices.iter().zip(p.vertices.iter().cycle().skip(1)).all(|(a, b)| {
             let half = (b.p - a.p) * 0.5;
-            a.p.is_finite() && (a.bulge == 0.0 || round(a.p + half, half.x.hypot(half.y)))
+            a.p.is_finite()
+                && (a.bulge == 0.0
+                    || (round(a.p + half, half.x.hypot(half.y))
+                        && cadcraft_geom::bulge_to_arc(a.p, b.p, a.bulge)
+                            .is_none_or(|(arc, _)| arc.center.is_finite() && round(arc.center, arc.radius))))
         }),
         _ => false,
     }
