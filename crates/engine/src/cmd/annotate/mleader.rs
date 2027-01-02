@@ -31,6 +31,7 @@ fn mleader_kind(s: &Session, pts: &[Vec2], text: &str, landing: bool) -> Option<
             line_spacing: 1.0,
             line_spacing_exact: false,
             columns: None,
+            background: None,
         }),
         style: st.name.clone(),
         arrow_size: st.arrow_size,
@@ -194,7 +195,7 @@ impl MLeaderM {
             LeaderOpt::MaxPoints => Prompt::new("Enter the maximum points for leader line", Accept::NUMBER),
             LeaderOpt::FirstAngle => Prompt::new("Enter first angle constraint", Accept::NUMBER),
             LeaderOpt::SecondAngle => Prompt::new("Enter second angle constraint", Accept::NUMBER),
-            LeaderOpt::BlockName => Prompt::new("Enter block name", kw),
+            LeaderOpt::BlockName => Prompt::new("Enter block name", kw).quoted_name(),
             LeaderOpt::BlockAttach => {
                 Prompt::new("Specify block attachment", kw).kw(&["Center extents", "Insertion point"]).default("Center extents")
             }
@@ -331,6 +332,8 @@ impl Interactive for MLeaderM {
         match i {
             Input::Point(p) => {
                 let p = self.constrained(p);
+                // LASTPOINT is where the point went, the base of a relative next one.
+                super::qleader::note_point(s, self.pts.last().copied(), p);
                 self.pts.push(p);
                 if self.pts.len() >= self.max_points || self.no_leader() {
                     self.leader_done = true;
