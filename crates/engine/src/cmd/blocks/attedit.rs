@@ -712,9 +712,9 @@ impl Interactive for DdatteM {
         // Only the pick ends it: values typed after a pick made by hand are applied as ATTEDIT's.
         let picking = self.0.block.is_none();
         match self.0.input(s, i) {
-            // A routine's pick that finds no usable block ends it too: asking again would leave
-            // the routine with DDATTE waiting (#2992).
-            Err(e) if picking && s.lisp_running() => {
+            // A routine's own pick that finds no usable block ends it too: asking again would leave
+            // the routine with DDATTE waiting (#2992). A person's pick at `pause` is asked again.
+            Err(e) if picking && s.lisp_program_input() => {
                 s.echo(e.to_string());
                 Ok(Step::Done)
             }

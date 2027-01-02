@@ -661,3 +661,21 @@ fn ddatte_in_a_routine_ends_when_its_pick_finds_no_block() {
     type_lines(&mut s, &["ddatte", "l"]);
     assert!(s.prompt_text().contains("Select block reference"), "{}", s.prompt_text());
 }
+
+#[test]
+fn ddatte_at_a_routines_pause_asks_again_after_a_wrong_pick() {
+    // The person picks at `pause`, not the routine: a line is refused and DDATTE keeps asking.
+    let mut s = with_block();
+    let h = handle(&insert(&mut s, 100.0, json!({})));
+    s.execute("line", &json!({"points": [[0, 50], [10, 50]]})).unwrap();
+    s.cmdline("(command \"_.ddatte\" pause)").unwrap();
+    assert!(s.prompt_text().contains("Select block reference"), "{}", s.prompt_text());
+    type_lines(&mut s, &["5,50"]);
+    assert!(s.running.is_some() && s.lisp_running(), "{:?}", s.log);
+    assert!(s.prompt_text().contains("Select block reference"), "{}", s.prompt_text());
+
+    // A good pick then ends DDATTE and the routine, with the values kept.
+    type_lines(&mut s, &["105,0"]);
+    assert!(s.running.is_none() && !s.lisp_running(), "{}", s.prompt_text());
+    assert_eq!((value(&s, h, "T"), value(&s, h, "U")), ("one".into(), "u".into()));
+}
