@@ -62,10 +62,11 @@ fn erase_all_says_how_many_were_on_a_locked_layer() {
 #[test]
 fn rotate_and_scale_count_locked_objects_too() {
     for cmd in ["rotate", "scale"] {
-        let (mut s, _, _) = drawing(1);
+        let (mut s, free, _) = drawing(1);
         s.cmdline(cmd).unwrap();
         s.cmdline("all").unwrap();
         assert!(logged(&s, "1 was on a locked layer."), "{cmd}: {:?}", s.log);
+        assert_eq!(s.selection(), vec![free], "{cmd}");
     }
 }
 
