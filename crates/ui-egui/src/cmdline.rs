@@ -1495,6 +1495,22 @@ mod tests {
         assert_eq!(ran, rows.iter().map(|row| Some(row.label)).collect::<Vec<_>>(), "{rows:?}");
     }
 
+    /// Underscores with no name after them offer nothing, and neither Tab nor Enter runs anything:
+    /// Enter must not take them for an empty line, which repeats the last command (#3932).
+    #[test]
+    fn underscores_alone_offer_and_run_nothing() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.cmdline("line");
+        app.session.cancel();
+        app.cmd.buffer = "___".to_string();
+        assert!(suggestions_in(&app.session, &app.cmd.buffer).is_empty());
+        tab(&mut app);
+        assert_eq!(app.cmd.buffer, "___");
+        submit(&mut app);
+        assert!(app.session.running.is_none());
+        assert!(app.ui.dialog.is_none());
+    }
+
     #[test]
     fn ime_preedit_is_shown_and_its_commit_is_inserted_once() {
         use cadcraft_engine::geom::Vec2;
