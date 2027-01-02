@@ -7196,7 +7196,7 @@ fn an_arbitrary_handle_saved_as_read_names_no_record_of_a_dwg() {
 }
 
 /// The same values outlive another save: the drawing has no variable dictionary, so its first DWG gets one from
-/// the encoder, and after an edit the next save may number those records anew (#4775).
+/// the encoder, and the next save, after an edit, writes those records too (#4775).
 #[cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))]
 #[test]
 fn an_arbitrary_handle_outlives_a_reopened_edited_and_saved_dwg() {
